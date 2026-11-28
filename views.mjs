@@ -152,7 +152,7 @@ function clearingFamiliar(player, active, skin) {
 function enemyCard(enemy, index, state, seat) {
   const alive = enemy.hp > 0;
   const healer = briarHealer(state, enemy);
-  const bondTarget = state.players.length > 1 && state.lastTarget === index && state.lastAttacker !== seat && !state.bondTriggered;
+  const bondTarget = !state.duel && state.players.length > 1 && state.lastTarget === index && state.lastAttacker !== seat && !state.bondTriggered;
   const defenderType = CRITTERS[enemy.animal].type;
   return `<div class="rival-entry"><button class="unit-card rival-card ${alive ? '' : 'is-defeated'}" type="button" data-do="target" data-index="${index}" data-rival-type="${escape(defenderType)}" tabindex="-1" ${alive ? '' : 'disabled'}>
     ${art(enemy.animal, 'unit-art', enemy.name, enemy.mutation)}
@@ -275,7 +275,7 @@ function companionControl(player, canAct, pending, solo, skin) {
 }
 
 export function combatSeat(state, room) {
-  return state.simultaneous && room ? room.seat : state.activePlayer;
+  return (state.simultaneous || state.duel) && room ? room.seat : state.activePlayer;
 }
 
 export function combatTurn(state, seat) {
@@ -311,27 +311,28 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
   const canAim = freeMoveReady || playableCards.some((id) => CARDS[id].target === 'enemy');
   const canTap = playableCards.some((id) => CARDS[id].target !== 'enemy');
   const partnerName = other && CRITTERS[other.critterId].name;
-  const waiting = state.simultaneous ? `Waiting for ${partnerName}` : `Waiting for ${name}`;
+  const waiting = state.simultaneous || state.duel ? `Waiting for ${partnerName}` : `Waiting for ${name}`;
   const turnTitle = room ? canAct ? `Your turn as ${name}` : waiting : `${name}’s turn`;
   const waitingInstructions = state.simultaneous && player.hp > 0
     ? 'You ended your turn. Your partner can keep playing.'
     : 'You can look at the rivals while you wait.';
   let next = 'The rivals act next.';
   if (state.simultaneous && other && canTakeTurn(state, other.id)) next = `The rivals act when ${partnerName} ends their turn.`;
-  if (!state.simultaneous && seat === 0 && other?.hp > 0) next = `${partnerName} goes next.`;
+  if (state.duel || (!state.simultaneous && seat === 0 && other?.hp > 0)) next = `${partnerName} goes next.`;
+  const party = state.duel ? [player] : state.players;
   return `<div class="combat-screen${state.enemies.length >= 3 ? ' has-crowded-rivals' : ''}" data-turn="${combatTurn(state, seat)}">
     <header class="fight-heading">
-      <div><p class="eyebrow">Act ${trailPosition(state.encounter).actIndex + 1} · Round ${state.round}</p><h1>${escape(entry.name)}</h1></div>
+      <div><p class="eyebrow">${state.duel ? '1v1' : `Act ${trailPosition(state.encounter).actIndex + 1}`} · Round ${state.round}</p><h1>${state.duel ? 'Duel' : escape(entry.name)}</h1></div>
       <details class="combat-info" data-view-state="combat-info"><summary class="button button-ghost">Battle info</summary>
         <div class="combat-info-panel">
-          ${progress(state)}${purse(state)}
-          <h2>Your team</h2><div class="combat-row">${state.players.map((unit, index) => allyCard(unit, index, state, skinFor(unit.critterId, index))).join('')}</div>
-          ${state.players.map((unit) => {
+          ${state.duel ? '' : progress(state) + purse(state)}
+          <h2>${state.duel ? 'Your fighter' : 'Your team'}</h2><div class="combat-row">${party.map((unit) => allyCard(unit, unit.id, state, skinFor(unit.critterId, unit.id))).join('')}</div>
+          ${party.map((unit) => {
             const animal = freeMoveAnimal(state, unit);
             if (!animal) return '';
-            return `<div class="companion-battle">${art(animal, 'companion-art', animal, skinFor(animal, unit.id))}<span><strong>${escape(CRITTERS[animal].name)} · ${escape(COMPANION_ABILITIES[animal].name)}</strong><br>${escape(TYPES[CRITTERS[animal].type].name)} type · ${escape(getCompanionDescription(animal, unit.attackBonus + unit.strength, { solo: state.players.length === 1 }))}</span></div>`;
+            return `<div class="companion-battle">${art(animal, 'companion-art', animal, skinFor(animal, unit.id))}<span><strong>${escape(CRITTERS[animal].name)} · ${escape(COMPANION_ABILITIES[animal].name)}</strong><br>${escape(TYPES[CRITTERS[animal].type].name)} type · ${escape(getCompanionDescription(animal, unit.attackBonus + unit.strength, { solo: state.duel || state.players.length === 1 }))}</span></div>`;
           }).join('')}
-          ${other?.hp > 0 && other.hand.length ? `<p class="secondary-hand"><strong>${escape(CRITTERS[other.critterId].name)}’s hand</strong> · ${other.hand.map((id) => escape(CARDS[id].name)).join(', ')}</p>` : ''}
+          ${!state.duel && other?.hp > 0 && other.hand.length ? `<p class="secondary-hand"><strong>${escape(CRITTERS[other.critterId].name)}’s hand</strong> · ${other.hand.map((id) => escape(CARDS[id].name)).join(', ')}</p>` : ''}
           <details class="combat-terms" data-view-state="combat-terms"><summary>Combat terms</summary><dl>${Object.values(COMBAT_TERMS).map(({ label, text }) =>
             `<dt>${label}</dt><dd>${escape(text)}</dd>`).join('')}</dl></details>
           <div class="battle-log"><h2>Battle log</h2><ol>${state.log.slice(0, 4).map((row) => `<li>${escape(row)}</li>`).join('')}</ol></div>
@@ -341,15 +342,15 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
     <div class="arena-scroll" tabindex="0" aria-label="Battle arena">
       <section class="battlefield" aria-label="Battlefield">
         ${cardReveal(newCards)}
-        <div class="rival-heading"><h2>Rivals</h2><p id="aim-status" role="status"></p></div>
-        <section class="clearing-party" aria-label="Your party">${state.players.map((member, index) => clearingFamiliar(member, index === seat, skinFor(member.critterId, index))).join('')}</section>
+        <div class="rival-heading"><h2>${state.duel ? 'Opponent' : 'Rivals'}</h2><p id="aim-status" role="status"></p></div>
+        <section class="clearing-party" aria-label="Your party">${party.map((member) => clearingFamiliar(member, member.id === seat, skinFor(member.critterId, member.id))).join('')}</section>
         <div class="combat-row clearing-rivals">${state.enemies.map((enemy, index) => enemyCard(enemy, index, state, seat)).join('')}</div>
       </section>
     </div>
     <section class="hand-panel" aria-labelledby="turn-heading" tabindex="-1">
         <div class="hand-heading" data-block-drop data-hud-seat="${seat}" data-critter="${escape(player.critterId)}">
           ${art(player.critterId, 'hud-portrait', name, skinFor(player.critterId, seat))}
-          <div class="hud-familiar"><h2 id="turn-heading">${escape(turnTitle)}</h2><span class="turn-details">${player.hp}/${player.maxHp} HP${player.block ? ` · ${player.block} Block` : ''}</span>${levelMeter(state, seat)}</div>
+          <div class="hud-familiar"><h2 id="turn-heading">${escape(turnTitle)}</h2><span class="turn-details">${player.hp}/${player.maxHp} HP${player.block ? ` · ${player.block} Block` : ''}</span>${state.duel ? '' : levelMeter(state, seat)}</div>
           <span class="turn-energy" role="group" aria-label="${player.energy} energy available${player.reserveEnergy ? `, plus ${player.reserveEnergy} next turn` : ''}">
             <span class="combat-metric-label" aria-hidden="true">Energy</span>
             <strong aria-hidden="true">${player.energy}</strong>
@@ -360,8 +361,8 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
           </div>
           ${button('End turn', 'end', { style: 'primary', disabled: !enabled, data: `data-seat="${seat}" title="${escape(next)}"` })}
         </div>
-        ${companionControl(companionOwner, canAct, pending, state.players.length === 1, skinFor(companionOwner.companionId, companionOwner.id))}
-        <div class="hud-instructions">${roundDamage(state, waitingSeat ?? seat)}<p class="turn-instructions" id="attack-instructions">${!canAct ? waitingInstructions : [canAim && 'Choose a move, then a rival.', canTap && 'Play Block directly.'].filter(Boolean).join(' ') || 'End your turn when you’re ready.'}</p>${button('Cancel aim', 'cancel-aim', { data: 'hidden' })}</div>
+        ${companionControl(companionOwner, canAct, pending, state.duel || state.players.length === 1, skinFor(companionOwner.companionId, companionOwner.id))}
+        <div class="hud-instructions">${state.duel ? '' : roundDamage(state, waitingSeat ?? seat)}<p class="turn-instructions" id="attack-instructions">${!canAct ? waitingInstructions : [canAim && 'Choose a move, then a target.', canTap && 'Play Block directly.'].filter(Boolean).join(' ') || 'End your turn when you’re ready.'}</p>${button('Cancel aim', 'cancel-aim', { data: 'hidden' })}</div>
         ${effects(player, 'active', 'hand-effects')}
         <div class="card-table">
           ${combatPile('draw', 'Draw', player.drawPile.length, seat)}

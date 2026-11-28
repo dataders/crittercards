@@ -370,6 +370,7 @@ function lobby() {
       return button(label, mode, { style: selected ? 'primary' : 'secondary', data: showingSetup ? `aria-pressed="${selected}"` : '' });
     }).join('')}
     ${!room ? button('Find a public match', 'public-match', { disabled: ui.pending }) : ''}
+    ${!room && godotMode ? button('1v1 a friend', 'create-duel', { disabled: ui.pending }) : ''}
   </div>`;
   if (!showingSetup) return titleScreen({
     savedGame: [
@@ -390,7 +391,7 @@ function lobby() {
     ? `<details class="solo-deck-preview" data-view-state="starting-deck"><summary>Review starting deck</summary>${startingDeck}</details>` : '';
   const setupActions = `
     ${solo && companionNeeded(0) ? '<span class="muted">Choose a companion below</span>' : ''}
-    ${!room || room.seat === 0 ? button('Begin the trail', 'start', { style: 'primary', disabled: ui.pending || !(ui.mode === 'solo' ? picks[0] : picks.every(Boolean)) || (ui.mode === 'solo' ? companionNeeded(0) : picks.some((_, index) => companionNeeded(index))) || (room && !room.ready.every(Boolean)) }) : ''}
+    ${!room || room.seat === 0 ? button(room?.duel ? 'Start duel' : 'Begin the trail', 'start', { style: 'primary', disabled: ui.pending || !(ui.mode === 'solo' ? picks[0] : picks.every(Boolean)) || (ui.mode === 'solo' ? companionNeeded(0) : picks.some((_, index) => companionNeeded(index))) || (room && !room.ready.every(Boolean)) }) : ''}
     ${!room && ui.mode !== 'solo' && !picks[1 - seat] ? button(`Choose for ${playerName(1 - seat)}`, 'seat', { data: `data-seat="${1 - seat}"` }) : ''}
     ${room ? `<span class="muted">${room.ready.filter(Boolean).length} of 2 decks confirmed</span>` : ''}`;
   return `
@@ -409,11 +410,12 @@ function lobby() {
         ${roomRecoveryForm()}` : ''}
       ${room ? `
         <div class="form-row">
-          <span>Room <strong class="room-code">${escape(room.code)}</strong></span>
+          <span>${room.duel ? '1v1 room' : 'Room'} <strong class="room-code">${escape(room.code)}</strong></span>
           ${button('Share invite', 'invite')}
           ${waitingForPublicMatch(room) ? button('Leave queue', 'leave-queue', { disabled: ui.pending }) : ''}
           <span class="muted">${room.publicMatch ? 'Public match · ' : ''}${room.joined[1] ? 'Both players joined' : 'Waiting for Player 2'} · You are ${playerName(room.seat)}</span>
         </div>${recoveryControls(room)}` : ''}
+      ${room?.duel ? '<p>Share the invite with a friend, then each choose a fighter. Take turns playing cards until one fighter is knocked out.</p>' : ''}
       ${ui.mode !== 'online' || room ? `
         ${room || ui.mode === 'solo' ? '' : `<div class="seat-picker" aria-label="Choose whose character to edit">${[0, 1].map((seat) => button(
           `${playerName(seat)} · ${escape(CRITTERS[picks[seat]]?.name ?? 'Choose character')}`, 'seat', { data: `data-seat="${seat}" aria-pressed="${ui.pickSeat === seat}"` }
@@ -778,6 +780,14 @@ function rewards(state) {
 }
 
 function conclusion(state) {
+  if (state.duel) {
+    const won = state.winner === ui.room.seat;
+    return `<section class="end-panel"><p class="eyebrow">1v1 duel</p>
+      <h1>${won ? 'You won the duel!' : 'You lost the duel'}</h1>
+      <p>${escape(CRITTERS[state.players[state.winner].critterId].name)} wins in round ${state.round}.</p>
+      ${button('Back to title', 'home', { style: 'primary' })}
+    </section>`;
+  }
   const won = state.phase === 'victory';
   return `<section class="end-panel">
     <p class="eyebrow">${won ? 'Trail complete' : 'Run ended'}</p>
@@ -920,7 +930,7 @@ function updateGodotBattle(state, primary) {
     targeted: CARDS[id].target === 'enemy',
   });
   godotDelivery?.(JSON.stringify({
-    active: true, enabled, targeting: godotAim !== null, round: state.round, title: getEncounter(state).name,
+    active: true, enabled, targeting: godotAim !== null, round: state.round, title: state.duel ? '1v1 Duel' : getEncounter(state).name,
     area: trailPosition(state.encounter).actIndex,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     player: { name: CRITTERS[player.critterId].name, animal: player.critterId, hp: player.hp, maxHp: player.maxHp, block: player.block, skin: equippedSkin(player.critterId) },
@@ -933,7 +943,7 @@ function updateGodotBattle(state, primary) {
       vulnerable: enemy.vulnerable, frail: enemy.frail,
       intentType: enemy.intent?.type,
       intentAmount: intentBadgeAmount(enemy.intent, enemy, state),
-      intent: intentLabel(enemy.intent, enemy, state, true),
+      intent: state.duel ? 'Opponent' : intentLabel(enemy.intent, enemy, state, true),
     })),
   }));
 }
@@ -962,7 +972,7 @@ function godotBattleTools(state) {
     ${godotLoadFailed ? button('Retry Godot combat', 'retry-godot') : ''}
     ${!godotControls && !godotLoadFailed ? `<span role="status">${!godotDelivery ? 'Loading Godot combat…' :
       `${escape(playerName(seat))} · ${escape(CRITTERS[player.critterId].name)} · ${player.hp}/${player.maxHp} HP${canTakeTurn(state, seat) ? '' : ' · Waiting'}`}</span>
-      ${partner ? `<span>${escape(playerName(1 - seat))} · ${escape(CRITTERS[partner.critterId].name)} · ${partner.hp}/${partner.maxHp} HP${partner.hp <= 0 ? ' · Knocked out' : state.endedTurns?.[1 - seat] ? ' · Turn ended' : ''}</span>` : ''}
+      ${partner && !state.duel ? `<span>${escape(playerName(1 - seat))} · ${escape(CRITTERS[partner.critterId].name)} · ${partner.hp}/${partner.maxHp} HP${partner.hp <= 0 ? ' · Knocked out' : state.endedTurns?.[1 - seat] ? ' · Turn ended' : ''}</span>` : ''}
       ${godotAim !== null ? `<div class="godot-aim-tools" aria-label="Choose a rival">${aimChoices}${button('Cancel aim', 'cancel-godot-aim')}</div>` : ''}` : ''}
   </div>${!godotControls && !godotLoadFailed ? rivals : ''}`;
 }
@@ -1052,7 +1062,7 @@ function render() {
     godotTurn = turn;
   }
   const motion = primaryGodot ? null : combatMotion(presentedBattle, state);
-  const effects = primaryGodot || matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : freshCombatEffects(presentedBattle, state);
+  const effects = primaryGodot || state?.duel || matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : freshCombatEffects(presentedBattle, state);
   const actors = effects.length ? captureCombatActors(game) : null;
   if (presentedBattle !== state) lastCardPlay = undefined;
   presentedBattle = state?.phase === 'combat' ? state : undefined;
@@ -1061,11 +1071,11 @@ function render() {
   else delete document.body.dataset.battleArea;
   syncSoundtrack(state);
   const messages = `<div class="feedback" aria-live="polite">${ui.error ? `<p class="error-line" role="alert">${escape(ui.error)}</p>` : ''}${ui.notice ? `<p class="status-line">${escape(ui.notice)}</p>` : ''}</div>`;
-  const runScenes = { route: trailMap, camp: campScreen, shop: merchantShop, combat: (state) => combat(state, { ...ui, skinFor: (id, seat) => !ui.room || ui.room.seat === seat ? equippedSkin(id) : null }), reward: rewards, victory: conclusion, defeat: conclusion };
+  const runScenes = { route: trailMap, camp: campScreen, shop: merchantShop, combat: (state) => combat(state, { ...ui, skinFor: (id, seat) => !ui.room || ui.room.seat === seat ? equippedSkin(id) : null }), reward: rewards, victory: conclusion, defeat: conclusion, duelResult: conclusion };
   const scene = state ? runScenes[state.phase](state) : ui.reconnect
     ? `<section class="lobby-panel"><h1>Reconnect to room ${escape(ui.reconnect.code)}</h1><p>The room is not available yet. If the server restarted, Player 1 can restore it with their recovery code. Your seat is saved in this tab.</p><div class="turn-actions">${button('Retry connection', 'retry-room', { style: 'primary', disabled: ui.pending })}${button('Return to setup', 'forget-room', { disabled: ui.pending })}</div>${roomRecoveryForm()}</section>`
     : lobby();
-  const saveControl = state && !['victory', 'defeat'].includes(state.phase)
+  const saveControl = state && !state.duel && !['victory', 'defeat'].includes(state.phase)
     ? `<div class="save-controls">${button('Save game', 'save', { disabled: ui.pending })}<span class="muted">Saved in this browser${ui.room ? ' · resumes on one screen' : ''}</span></div>` : '';
   const nextToolsMarkup = saveControl + (state ? recoveryControls(ui.room) : '');
   if (nextToolsMarkup !== runToolsMarkup) {
@@ -1136,6 +1146,7 @@ function acceptState(state, previous) {
     ui.scrollToTop = true;
   }
   if (state?.encounter !== previous?.encounter) ui.newCards = [];
+  if (state?.duel) return;
   updateRecruitProgress(state);
   unlockRecruits(state);
   unlockCards(state);
@@ -1600,7 +1611,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'solo-rematch' && state?.players.length === 1 && ['victory', 'defeat'].includes(state.phase)) {
     return home('solo', true, state.players[0]);
   }
-  if (action === 'home' && state && !['victory', 'defeat'].includes(state.phase) && !confirm('Leave this run and return to the title screen?')) return;
+  if (action === 'home' && state && !['victory', 'defeat', 'duelResult'].includes(state.phase) && !confirm('Leave this game and return to the title screen?')) return;
   if (['home', 'local', 'solo', 'leave-queue'].includes(action)) {
     const mode = action === 'solo' ? 'solo' : action === 'leave-queue' ? 'online' : 'local';
     if (mode === 'solo') ui.pickSeat = 0;
@@ -1622,7 +1633,9 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'seat') ui.pickSeat = seat;
   if (action === 'filter') ui.filter = id;
-  if (action === 'create') return runRemote(async () => attachRoom(await createRoom()));
+  if (action === 'create' || action === 'create-duel') {
+    return runRemote(async () => attachRoom(await createRoom(undefined, { duel: action === 'create-duel' })));
+  }
   if (action === 'pick') {
     if (ui.room) return dispatch({ type: 'select', critterId: id });
     ui.picks[seat] = id;
