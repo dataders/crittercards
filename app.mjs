@@ -412,9 +412,10 @@ function lobby() {
       ${room ? `
         <div class="form-row">
           <span>${room.duel ? '1v1 room' : 'Room'} <strong class="room-code">${escape(room.code)}</strong></span>
-          ${room.duel && room.publicMatch ? '' : button('Share invite', 'invite')}
+          ${room.bot || (room.duel && room.publicMatch) ? '' : button('Share invite', 'invite')}
+          ${waitingForPublicMatch(room) ? button('Play with a bot', 'add-bot', { disabled: ui.pending }) : ''}
           ${waitingForPublicMatch(room) ? button('Leave queue', 'leave-queue', { disabled: ui.pending }) : ''}
-          <span class="muted">${room.publicMatch ? 'Public match · ' : ''}${room.joined[1] ? 'Both players joined' : 'Waiting for Player 2'} · You are ${playerName(room.seat)}</span>
+          <span class="muted">${room.bot ? `Bot ${room.duel ? 'opponent' : 'teammate'} · ${escape(CRITTERS[room.picks[1]].name)}` : `${room.publicMatch ? 'Public match · ' : ''}${room.joined[1] ? 'Both players joined' : 'Waiting for Player 2'}`} · You are ${playerName(room.seat)}</span>
         </div>${recoveryControls(room)}` : ''}
       ${room?.duel ? `<p>${room.publicMatch ? (room.joined[1] ? 'Opponent found. Choose your fighter.' : 'Waiting for another player in the 1v1 queue.') : 'Share the invite with a friend, then each choose a fighter.'} The fighter who goes second starts each round with 10 Block.</p>` : ''}
       ${ui.mode !== 'online' || room ? `
@@ -783,7 +784,7 @@ function rewards(state) {
 function duelFlipScreen(state, animate) {
   const first = state.firstSeat;
   const face = first === 0 ? 'Heads' : 'Tails';
-  const fighter = (index) => `${CRITTERS[state.players[index].critterId].name} (${playerName(index)})`;
+  const fighter = (index) => `${CRITTERS[state.players[index].critterId].name} (${ui.room.bot && index === 1 ? 'Bot' : playerName(index)})`;
   return `<section class="end-panel duel-flip" aria-labelledby="duel-flip-title">
     <p class="eyebrow">1v1 duel</p>
     <h1 id="duel-flip-title" tabindex="-1">Coin flip</h1>
@@ -1663,6 +1664,7 @@ document.addEventListener('click', async (event) => {
     ui.companions[seat] = id;
   }
   if (action === 'ready' && ui.room) return dispatch({ type: 'deck' });
+  if (action === 'add-bot' && waitingForPublicMatch(ui.room)) return dispatch({ type: 'addBot' });
   if (action === 'start') {
     startMusic(state);
     if (ui.room) return dispatch({ type: 'start' });

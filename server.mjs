@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGunzip, gzipSync, gunzipSync } from 'node:zlib';
 
-import { advanceDuelFlip, applyAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
+import { advanceDuelFlip, applyAction, botAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
 
 const roomLifetime = 6 * 60 * 60 * 1000;
 const publicWaitLifetime = 45 * 1000;
@@ -90,7 +90,7 @@ function newRoomCode(rooms) {
 }
 
 function isWaitingForPublicMatch(room) {
-  return room.publicMatch && !room.state && !room.tokens[1];
+  return room.publicMatch && !room.state && !room.tokens[1] && !room.bot;
 }
 
 function isExpired(room, now) {
@@ -119,7 +119,7 @@ function createRoom(rooms, { critterId, publicMatch, duel, now }) {
 }
 
 function joinRoom(room, critterId, now) {
-  if (room.tokens[1]) throw new RequestError(409, 'This room is full.');
+  if (room.tokens[1] || room.bot) throw new RequestError(409, 'This room is full.');
   if (critterId !== null) validateCritter(critterId);
   const token = randomBytes(32).toString('base64url');
   room.tokens[1] = token;
@@ -159,7 +159,8 @@ function snapshot(room, seat) {
     revision: room.revision,
     publicMatch: room.publicMatch,
     duel: room.duel === true,
-    joined: room.tokens.map(Boolean),
+    joined: [true, Boolean(room.tokens[1] || room.bot)],
+    bot: room.bot === true,
     picks: room.picks,
     companions: room.companions,
     deck: room.decks[seat],
@@ -223,6 +224,16 @@ function takeAction(room, seat, action) {
     return;
   }
 
+  if (action.type === 'addBot') {
+    if (seat !== 0 || !isWaitingForPublicMatch(room)) throw new RequestError(409, 'This room is no longer waiting for a public match.');
+    const pick = room.picks[0] === 'fox' ? 'hare' : 'fox';
+    room.picks[1] = pick;
+    room.dealtDecks[1] = startingLibraryFor(pick);
+    room.decks[1] = room.dealtDecks[1];
+    room.bot = true;
+    return;
+  }
+
   if (action.type === 'select') {
     validateCritter(action.critterId);
     if (room.picks[seat] !== action.critterId || !room.dealtDecks[seat]) {
@@ -282,6 +293,18 @@ function recordCombatRevision(room, seat, previous) {
     // A partner's move can leave the actor's hand valid at an older revision.
     room.combatRevisions[seat] = room.revision;
   }
+}
+
+function advanceBot(room, now) {
+  if (!room.bot || !room.state || now < (room.nextBotMoveAt ?? 0)) return;
+  const action = botAction(room.state, 1);
+  if (!action) return;
+  const previous = room.state;
+  room.state = applyAction(previous, action);
+  room.revision += 1;
+  room.updatedAt = now;
+  room.nextBotMoveAt = now + 600;
+  recordCombatRevision(room, 1, previous);
 }
 
 async function serveStatic(request, response, pathname) {
@@ -475,6 +498,7 @@ export function createGameServer() {
         room.state = currentState;
         room.revision += 1;
         room.updatedAt = now;
+        if (room.bot) room.nextBotMoveAt = now + 600;
       }
       if (operation === 'actions') {
         if (body.revision !== room.revision && !canApplyConcurrentCombatAction(room, seat, body)) {
@@ -494,8 +518,9 @@ export function createGameServer() {
         room.updatedAt = now;
         room.revision += 1;
         recordCombatRevision(room, seat, previous);
-      } else if (seat === 0 && isWaitingForPublicMatch(room)) {
-        room.updatedAt = now;
+      } else {
+        if (seat === 0 && isWaitingForPublicMatch(room)) room.updatedAt = now;
+        advanceBot(room, now);
       }
       sendJson(response, 200, snapshot(room, seat));
     } catch (error) {
