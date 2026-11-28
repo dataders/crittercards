@@ -15,7 +15,7 @@ test('duel combat alternates turns and keeps support effects on the caster', () 
   state.players[0].hand = ['cover'];
   state = applyAction(state, { type: 'play', player: 0, cardIndex: 0 });
   assert.ok(state.players[0].block > 0);
-  assert.equal(state.players[1].block, 0);
+  assert.equal(state.players[1].block, 10);
   state = applyAction(state, { type: 'endTurn', player: 0 });
   assert.ok(canTakeTurn(state, 1));
   assert.equal(state.players[1].energy, 3);
@@ -35,4 +35,28 @@ test('duel combat alternates turns and keeps support effects on the caster', () 
   assert.equal(state.winner, 1);
   assert.equal(state.gold, 0);
   assert.throws(() => applyAction(state, { type: 'endTurn', player: 1 }), /your turn/);
+});
+
+test('the second fighter gets 10 Block before any move in every duel round', () => {
+  for (const seed of [2, 3]) {
+    let state = createDuel(['fox', 'hare'], seed);
+    const first = state.activePlayer;
+    const second = 1 - first;
+    assert.equal(state.players[first].block, 0);
+    assert.equal(state.players[second].block, 10);
+
+    state.players[first].hand = ['strike'];
+    const hp = state.players[second].hp;
+    state = applyAction(state, { type: 'play', player: first, cardIndex: 0, target: 0 });
+    assert.ok(state.players[second].block < 10);
+    assert.equal(state.players[second].hp, hp);
+
+    state = applyAction(state, { type: 'endTurn', player: first });
+    assert.equal(state.round, 1);
+    assert.equal(state.players[second].block, 0);
+    state = applyAction(state, { type: 'endTurn', player: second });
+    assert.equal(state.round, 2);
+    assert.equal(state.activePlayer, first);
+    assert.equal(state.players[second].block, 10);
+  }
 });

@@ -145,8 +145,8 @@ export async function createRoom(critterId, { duel = false } = {}) {
   return connect(await request('/api/rooms', { method: 'POST', data: { critterId, duel } }));
 }
 
-export async function findPublicMatch() {
-  return connect(await request('/api/matchmaking', { method: 'POST', data: {} }));
+export async function findPublicMatch({ duel = false } = {}) {
+  return connect(await request('/api/matchmaking', { method: 'POST', data: { duel } }));
 }
 
 export async function joinRoom(code, critterId) {

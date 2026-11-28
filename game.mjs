@@ -332,6 +332,7 @@ export function createDuel(critterIds, seed, decks, companions) {
 }
 
 function beginDuelTurn(state, seat) {
+  if (seat === state.firstSeat) state.players[1 - seat].block = 10;
   const player = state.players[seat];
   if (player.poison > 0) {
     const damage = Math.min(player.hp, player.poison);
