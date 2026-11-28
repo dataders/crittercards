@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGunzip, gzipSync, gunzipSync } from 'node:zlib';
 
-import { applyAction, createRun, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
+import { applyAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
 
 const roomLifetime = 6 * 60 * 60 * 1000;
 const publicWaitLifetime = 45 * 1000;
@@ -104,7 +104,7 @@ function pruneExpiredRooms(rooms, now) {
   }
 }
 
-function createRoom(rooms, { critterId, publicMatch, now }) {
+function createRoom(rooms, { critterId, publicMatch, duel, now }) {
   const code = newRoomCode(rooms);
   const token = randomBytes(32).toString('base64url');
   const dealt = critterId ? startingLibraryFor(critterId) : null;
@@ -112,7 +112,7 @@ function createRoom(rooms, { critterId, publicMatch, now }) {
     code, tokens: [token, null], picks: [critterId, null], companions: [null, null],
     dealtDecks: [dealt, null],
     decks: [critterId && !COUSINS[critterId] ? dealt : null, null],
-    state: null, revision: 0, updatedAt: now, publicMatch,
+    state: null, revision: 0, updatedAt: now, publicMatch, duel,
   };
   rooms.set(code, room);
   return { ...snapshot(room, 0), token };
@@ -144,19 +144,28 @@ function signedRecoveryCode(room) {
 }
 
 function snapshot(room, seat) {
+  const state = room.duel && room.state ? {
+    ...room.state,
+    seed: undefined,
+    enemies: [duelOpponent(room.state, seat)],
+    players: room.state.players.map((player, index) => index === seat ? player : {
+      ...player, hand: [], deck: [], drawPile: [], discardPile: [],
+    }),
+  } : room.state;
   return {
     code: room.code,
     seat,
-    state: room.state,
+    state,
     revision: room.revision,
     publicMatch: room.publicMatch,
+    duel: room.duel === true,
     joined: room.tokens.map(Boolean),
     picks: room.picks,
     companions: room.companions,
     deck: room.decks[seat],
     dealtDeck: room.dealtDecks[seat],
     ready: room.decks.map(Boolean),
-    ...(seat === 0 && process.env.ROOM_RECOVERY_SECRET ? { recoveryCode: signedRecoveryCode(room) } : {}),
+    ...(seat === 0 && !room.duel && process.env.ROOM_RECOVERY_SECRET ? { recoveryCode: signedRecoveryCode(room) } : {}),
   };
 }
 
@@ -249,7 +258,13 @@ function takeAction(room, seat, action) {
   }
   if (!room.decks.every(Boolean)) throw new RequestError(409, 'Both players need to confirm their decks.');
   if (room.picks.some((pick, index) => COUSINS[pick] && !room.companions[index])) throw new RequestError(409, 'Each cousin needs an animal companion.');
-  room.state = createRun([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, { simultaneous: true });
+  const seed = randomBytes(4).readUInt32LE();
+  if (room.duel) {
+    room.state = createDuel([...room.picks], seed, room.decks, room.companions);
+    room.state.runId = randomBytes(16).toString('hex');
+  } else {
+    room.state = createRun([...room.picks], seed, room.decks, room.companions, { simultaneous: true });
+  }
 }
 
 function canApplyConcurrentCombatAction(room, seat, { action, revision }) {
@@ -412,7 +427,8 @@ export function createGameServer() {
         return;
       }
       if (request.method === 'POST' && (pathname === '/api/rooms' || publicMatch)) {
-        const { critterId = null } = await readJson(request);
+        const { critterId = null, duel = false } = await readJson(request);
+        if (typeof duel !== 'boolean' || (duel && publicMatch)) throw new RequestError(400, 'Duels use private rooms.');
         if (critterId !== null) validateCritter(critterId);
 
         const now = Date.now();
@@ -426,7 +442,7 @@ export function createGameServer() {
         }
         if (rooms.size >= roomCapacity) throw new RequestError(503, 'All rooms are currently in use.');
 
-        sendJson(response, 201, createRoom(rooms, { critterId, publicMatch, now }));
+        sendJson(response, 201, createRoom(rooms, { critterId, publicMatch, duel, now }));
         return;
       }
 

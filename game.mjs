@@ -47,7 +47,7 @@ export function validateStartingDeck(cards, { allowLegacy = false } = {}) {
 export function getCardDescription(state, playerIndex, cardId, options) {
   const player = state.players[playerIndex];
   return describeCard(CARDS[cardId], player.attackBonus + (state.phase === 'combat' ? player.strength : 0),
-    { ...options, solo: state.players.length === 1 });
+    { ...options, solo: state.duel || state.players.length === 1 });
 }
 
 export function canAffordCard(card, energy) {
@@ -315,6 +315,73 @@ export function createRun(critterIds, seed = Date.now(), startingDecks, companio
   };
 }
 
+export function duelOpponent(state, seat) {
+  const { critterId, hp, maxHp, block, vulnerable, frail, poison, marked } = state.players[1 - seat];
+  return { animal: critterId, name: CRITTERS[critterId].name, hp, maxHp, block, vulnerable, frail, poison, marked, intent: null };
+}
+
+export function createDuel(critterIds, seed, decks, companions) {
+  const state = createRun(critterIds, seed, decks, companions);
+  if (state.players.length !== 2) throw new Error('A duel needs two players.');
+  Object.assign(state, { duel: true, phase: 'combat', round: 1, firstSeat: seed & 1, combatEffects: [] });
+  for (const player of state.players) {
+    Object.assign(player, { strength: 0, vulnerable: 0, frail: 0, drawPile: shuffle(state, player.deck) });
+  }
+  beginDuelTurn(state, state.firstSeat);
+  return state;
+}
+
+function beginDuelTurn(state, seat) {
+  const player = state.players[seat];
+  if (player.poison > 0) {
+    const damage = Math.min(player.hp, player.poison);
+    player.hp -= damage;
+    player.poison -= 1;
+    log(state, `${critterName(player)} loses ${damage} HP to Poison.`);
+    if (player.hp === 0) {
+      finishDuel(state, 1 - seat);
+      return;
+    }
+  }
+  Object.assign(player, { block: 0, energy: TURN_ENERGY, companionUsed: false });
+  drawHand(state, player);
+  startTurn(state, seat);
+}
+
+function finishDuel(state, winner) {
+  state.phase = 'duelResult';
+  state.winner = winner;
+}
+
+function applyDuelAction(state, action) {
+  if (!canTakeTurn(state, action.player)) throw new Error('Wait for your turn in the duel.');
+  const next = structuredClone(state);
+  const player = next.players[action.player];
+  if (action.type === 'endTurn') {
+    player.discardPile.push(...player.hand);
+    player.hand = [];
+    player.energy = 0;
+    const other = 1 - action.player;
+    if (other === next.firstSeat) next.round += 1;
+    beginDuelTurn(next, other);
+    return next;
+  }
+  const opponent = duelOpponent(next, action.player);
+  next.enemies = [opponent];
+  if (action.type === 'play') playCard(next, action);
+  else if (action.type === 'companionStrike') playCompanionMove(next, action);
+  else throw new Error('Choose a duel action.');
+
+  const defender = next.players[1 - action.player];
+  Object.assign(defender, {
+    hp: opponent.hp, block: opponent.block, vulnerable: opponent.vulnerable,
+    frail: opponent.frail, poison: opponent.poison, marked: opponent.marked,
+  });
+  next.enemies = [];
+  if (defender.hp === 0) finishDuel(next, action.player);
+  return next;
+}
+
 function hit(target, amount, pierce = false, reportHit) {
   if (target.vulnerable > 0) {
     amount = Math.floor(amount * 1.5);
@@ -493,7 +560,7 @@ function dropPotion(state, enemy, seat) {
 }
 
 function resolveCardEffect(state, player, card, target, attackerId, reportDamage) {
-  const ally = state.players[1 - player.id] ?? player;
+  const ally = (state.duel ? player : state.players[1 - player.id]) ?? player;
   const enemy = state.enemies[target];
   const guardedHeal = player.block > 0 ? card.guardedHeal ?? 0 : 0;
   let energy = (card.energy ?? 0) + (player.energy === 0 ? card.emptyEnergy ?? 0 : 0) +
@@ -540,7 +607,7 @@ function resolveCardEffect(state, player, card, target, attackerId, reportDamage
     }
     if (enemy.hp === 0) {
       energy += card.energyOnDefeat ?? 0;
-      defeatEnemy(state, enemy, player.id);
+      if (!state.duel) defeatEnemy(state, enemy, player.id);
     }
   }
   if (card.poison && enemy.hp > 0) enemy.poison = (enemy.poison ?? 0) + card.poison;
@@ -616,6 +683,7 @@ function resolveSurgeRecoil(state, seat) {
 }
 
 function finishAttackAction(state, { player: playerIndex, target }) {
+  if (state.duel) return;
   if (state.enemies.every(({ hp }) => hp === 0)) {
     finishEncounter(state);
     return;
@@ -1000,7 +1068,7 @@ function usePotion(state, { player: seat, potionIndex }) {
 }
 
 export function freeMoveAnimal(state, player) {
-  return player.companionId ?? (state.players.length === 1 && CRITTERS[player.critterId].animal ? player.critterId : null);
+  return player.companionId ?? ((state.duel || state.players.length === 1) && CRITTERS[player.critterId].animal ? player.critterId : null);
 }
 
 function playCompanionMove(state, action, reportDamage) {
@@ -1033,6 +1101,7 @@ export function previewMoveDamage(state, action) {
 
 export function applyAction(state, action) {
   if (!action || !Number.isInteger(action.player) || !state.players[action.player]) throw new Error('Choose a valid player.');
+  if (state.duel) return applyDuelAction(state, action);
   if (action.type === 'camp') {
     const next = structuredClone(state);
     useCamp(next, action);
