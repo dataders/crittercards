@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
@@ -352,10 +352,54 @@ async function serveStatic(request, response, pathname) {
 
 export function createGameServer() {
   const rooms = new Map();
+  const devPassword = process.env.CRITTERCARDS_DEV_PASSWORD;
+  const onRender = process.env.RENDER === 'true';
+  const renderHostname = process.env.RENDER_EXTERNAL_HOSTNAME;
+  let devFailures = 0;
+  let devRetryAt = 0;
+  const digest = (value) => createHash('sha256').update(value).digest();
 
   return createServer({ requestTimeout: 10000 }, async (request, response) => {
     try {
       const { pathname } = new URL(request.url, 'http://localhost');
+      if (['/dev-box', '/dev-box/available', '/dev-box/login'].includes(pathname)) {
+        const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host ?? '');
+        const localAddress = ['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress);
+        const allowedHost = onRender
+          ? Boolean(renderHostname && request.headers.host === renderHostname)
+          : localHost && localAddress;
+        if (!devPassword || !allowedHost) {
+          throw new RequestError(404, 'Page not found.');
+        }
+        if (pathname === '/dev-box/available' && request.method === 'GET') {
+          sendJson(response, 200, { available: true }, { 'Cache-Control': 'no-store' });
+          return;
+        }
+        if (pathname === '/dev-box/login') {
+          const protocol = onRender ? 'https' : 'http';
+          if (request.method !== 'POST' || request.headers.origin !== `${protocol}://${request.headers.host}`) {
+            throw new RequestError(403, 'Open Dev Box from the game menu.');
+          }
+          const { password } = await readJson(request);
+          const now = Date.now();
+          if (now >= devRetryAt) {
+            devFailures = 0;
+            devRetryAt = now + 300000;
+          }
+          if (devFailures >= 5) throw new RequestError(429, 'Too many attempts. Try again in a few minutes.');
+          if (typeof password !== 'string' || !timingSafeEqual(digest(password), digest(devPassword))) {
+            devFailures++;
+            throw new RequestError(401, 'Incorrect password.');
+          }
+          sendJson(response, 200, { ok: true }, { 'Cache-Control': 'no-store' });
+          return;
+        }
+        if (pathname === '/dev-box' && request.method === 'GET') {
+          response.writeHead(302, { Location: '/godot', 'Cache-Control': 'no-store' }).end();
+          return;
+        }
+        throw new RequestError(405, 'Method not allowed.');
+      }
       if (!pathname.startsWith('/api/')) {
         await serveStatic(request, response, pathname);
         return;
