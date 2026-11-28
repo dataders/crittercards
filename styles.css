@@ -361,6 +361,26 @@ img.unit-art { width: 34%; }
 .recruit-banner + .reward-panel { margin-top: .85rem; }
 .end-panel { justify-items: center; text-align: center; }
 .end-panel h1 { font-size: clamp(2.65rem, 6vw, 5rem); letter-spacing: -.045em; }
+.duel-coin {
+  display: grid;
+  place-items: center;
+  inline-size: clamp(4.5rem, 18vw, 7.25rem);
+  aspect-ratio: 1;
+  border: .35rem double #8d5420;
+  border-radius: 50%;
+  background: radial-gradient(circle at 33% 28%, #fff1ad, #e3aa4c 65%, #ae691f);
+  color: #43240d;
+  font-size: clamp(1.5rem, 8vw, 3rem);
+  font-weight: 800;
+}
+.duel-flip-result { font-size: clamp(1.1rem, 4vw, 1.5rem); }
+@media (prefers-reduced-motion: no-preference) {
+  .duel-coin-flip { animation: duel-coin-flip 700ms ease-out; }
+}
+@keyframes duel-coin-flip {
+  from { transform: perspective(18rem) rotateY(-1080deg); }
+  to { transform: perspective(18rem) rotateY(0deg); }
+}
 
 @media (max-width: 54rem) {
   .critter-grid:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }

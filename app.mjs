@@ -780,6 +780,25 @@ function rewards(state) {
     </div>`;
 }
 
+function duelFlipScreen(state, animate) {
+  const { seat } = ui.room;
+  const first = state.firstSeat;
+  const face = first === 0 ? 'Heads' : 'Tails';
+  const fighter = (index) => `${CRITTERS[state.players[index].critterId].name} (${playerName(index)})`;
+  return `<section class="end-panel duel-flip" aria-labelledby="duel-flip-title">
+    <p class="eyebrow">1v1 duel</p>
+    <h1 id="duel-flip-title" tabindex="-1">Coin flip</h1>
+    <div class="duel-coin${animate ? ' duel-coin-flip' : ''}" aria-hidden="true">${face === 'Heads' ? 'H' : 'T'}</div>
+    <p class="duel-flip-result"><strong>${face}!</strong> ${escape(fighter(first))} goes first.</p>
+    <p>${escape(fighter(1 - first))} goes second and starts each round with 10 Block.</p>
+    <div class="turn-actions">
+      ${state.flipReady[seat]
+        ? '<p role="status">Waiting for your opponent to confirm.</p>'
+        : button('Ready to duel', 'duel-ready', { style: 'primary', disabled: ui.pending })}
+    </div>
+  </section>`;
+}
+
 function conclusion(state) {
   if (state.duel) {
     const won = state.winner === ui.room.seat;
@@ -1072,7 +1091,8 @@ function render() {
   else delete document.body.dataset.battleArea;
   syncSoundtrack(state);
   const messages = `<div class="feedback" aria-live="polite">${ui.error ? `<p class="error-line" role="alert">${escape(ui.error)}</p>` : ''}${ui.notice ? `<p class="status-line">${escape(ui.notice)}</p>` : ''}</div>`;
-  const runScenes = { route: trailMap, camp: campScreen, shop: merchantShop, combat: (state) => combat(state, { ...ui, skinFor: (id, seat) => !ui.room || ui.room.seat === seat ? equippedSkin(id) : null }), reward: rewards, victory: conclusion, defeat: conclusion, duelResult: conclusion };
+  const enteringFlip = state?.phase === 'duelFlip' && previousStage?.dataset.scene !== 'duelFlip';
+  const runScenes = { route: trailMap, camp: campScreen, shop: merchantShop, combat: (state) => combat(state, { ...ui, skinFor: (id, seat) => !ui.room || ui.room.seat === seat ? equippedSkin(id) : null }), reward: rewards, victory: conclusion, defeat: conclusion, duelFlip: (state) => duelFlipScreen(state, enteringFlip), duelResult: conclusion };
   const scene = state ? runScenes[state.phase](state) : ui.reconnect
     ? `<section class="lobby-panel"><h1>Reconnect to room ${escape(ui.reconnect.code)}</h1><p>The room is not available yet. If the server restarted, Player 1 can restore it with their recovery code. Your seat is saved in this tab.</p><div class="turn-actions">${button('Retry connection', 'retry-room', { style: 'primary', disabled: ui.pending })}${button('Return to setup', 'forget-room', { disabled: ui.pending })}</div>${roomRecoveryForm()}</section>`
     : lobby();
@@ -1111,7 +1131,8 @@ function render() {
       equivalent ??= [...(focusRoot?.querySelectorAll('[data-do]:not(:disabled):not([hidden])') ?? [])].find((node) =>
         ['do', 'seat', 'id', 'index'].every((key, i) => node.dataset[key] === focus[i]) && node.tabIndex >= 0);
     }
-    if (equivalent) equivalent.focus({ preventScroll: true });
+    if (enteringFlip) game.querySelector('#duel-flip-title')?.focus({ preventScroll: true });
+    else if (equivalent) equivalent.focus({ preventScroll: true });
     else if (state?.phase === 'reward' && previousStage?.dataset.scene !== 'reward') game.querySelector('#reward-title')?.focus({ preventScroll: true });
     else if (state?.phase === 'route' && previousStage?.dataset.scene === 'reward') game.querySelector('#area-title')?.focus({ preventScroll: true });
     else if (state?.phase === 'combat' && !primaryGodot && (!previousBattle || hadBattleFocus)) {
@@ -1647,6 +1668,7 @@ document.addEventListener('click', async (event) => {
     ui.companions[seat] = id;
   }
   if (action === 'ready' && ui.room) return dispatch({ type: 'deck' });
+  if (action === 'duel-ready' && ui.room) return dispatch({ type: 'duelReady' });
   if (action === 'start') {
     startMusic(state);
     if (ui.room) return dispatch({ type: 'start' });

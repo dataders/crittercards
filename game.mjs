@@ -323,11 +323,13 @@ export function duelOpponent(state, seat) {
 export function createDuel(critterIds, seed, decks, companions) {
   const state = createRun(critterIds, seed, decks, companions);
   if (state.players.length !== 2) throw new Error('A duel needs two players.');
-  Object.assign(state, { duel: true, phase: 'combat', round: 1, firstSeat: seed & 1, combatEffects: [] });
+  Object.assign(state, {
+    duel: true, phase: 'duelFlip', round: 1, firstSeat: seed & 1,
+    flipReady: [false, false], combatEffects: [],
+  });
   for (const player of state.players) {
     Object.assign(player, { strength: 0, vulnerable: 0, frail: 0, drawPile: shuffle(state, player.deck) });
   }
-  beginDuelTurn(state, state.firstSeat);
   return state;
 }
 
@@ -355,6 +357,16 @@ function finishDuel(state, winner) {
 }
 
 function applyDuelAction(state, action) {
+  if (state.phase === 'duelFlip') {
+    if (action.type !== 'duelReady') throw new Error('Both players must confirm the coin flip before combat.');
+    const next = structuredClone(state);
+    next.flipReady[action.player] = true;
+    if (next.flipReady.every(Boolean)) {
+      next.phase = 'combat';
+      beginDuelTurn(next, next.firstSeat);
+    }
+    return next;
+  }
   if (!canTakeTurn(state, action.player)) throw new Error('Wait for your turn in the duel.');
   const next = structuredClone(state);
   const player = next.players[action.player];
