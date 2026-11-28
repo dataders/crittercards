@@ -38,6 +38,7 @@
         <button class="button button-secondary" type="button" data-do="share-game">Share game</button>
         <button class="button button-ghost" type="button" data-do="mutation-index" aria-haspopup="dialog">Mutation index</button>
         <button class="button button-ghost" type="button" data-do="rules">How to play</button>
+        <button class="button button-ghost" id="open-dev-box" type="button" data-do="dev-tools" aria-haspopup="dialog" hidden>Dev Box</button>
         </div>
       </details>
     </header>
@@ -47,6 +48,32 @@
   </div>
   <div id="effect-tooltip" class="effect-tooltip" aria-hidden="true" hidden></div>
   <audio id="soundtrack" preload="none" loop></audio>
+  <dialog id="dev-tools" aria-labelledby="dev-tools-title">
+    <section class="lobby-panel">
+      <div class="form-row">
+        <h2 id="dev-tools-title">Dev Box</h2>
+        <form method="dialog"><button class="button button-ghost">Close</button></form>
+      </div>
+      <form id="dev-login" class="form-row">
+        <label class="field">Password <input name="password" type="password" required autocomplete="current-password" autofocus></label>
+        <button class="button button-primary">Unlock Dev Box</button>
+      </form>
+      <div id="dev-actions" hidden>
+      <p>Unlocks and jumps apply to your regular game.</p>
+      <form id="dev-unlock" class="form-row">
+        <label class="field">Animal <select name="animal" required></select></label>
+        <label class="field">Mutation <select name="mutation"><option value="">Animal only</option></select></label>
+        <button class="button button-secondary">Unlock selection</button>
+      </form>
+      <form id="dev-jump" class="form-row">
+        <label class="field">Level <input name="level" type="number" required min="1" max="60" step="1" value="1"></label>
+        <label class="field">Round <input name="round" type="number" required min="1" max="2147483647" step="1" value="1"></label>
+        <button class="button button-primary">Jump to battle</button>
+      </form>
+      </div>
+      <p id="dev-tools-status" role="status"></p>
+    </section>
+  </dialog>
   <dialog id="battle-deck" aria-labelledby="battle-deck-title">
     <div class="battle-deck-content">
       <div class="section-heading"><h2 id="battle-deck-title">Your deck</h2><form method="dialog"><button class="button button-ghost" autofocus>Close</button></form></div>

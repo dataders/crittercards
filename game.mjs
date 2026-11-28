@@ -218,10 +218,10 @@ function spawnRival(state, encounter, enemy) {
   };
 }
 
-function beginEncounter(state) {
+function beginEncounter(state, startingRound = 1) {
   const encounter = getEncounter(state);
   state.phase = 'combat';
-  state.round = 1;
+  state.round = startingRound;
   state.rewardOptions = state.players.map(() => []);
   state.rewardPicks = state.players.map(() => null);
   state.hardReward = false;
@@ -249,6 +249,24 @@ function beginEncounter(state) {
   }
   log(state, `${encounter.trainer} challenges the pack.`);
   beginRound(state);
+}
+
+export function jumpDevBattle(previous, level, round) {
+  if (!Number.isInteger(level) || level < 1 || level > TRAIL.length ||
+      !Number.isInteger(round) || round < 1 || round > 2147483647) {
+    throw new Error(`Choose a level from 1 to ${TRAIL.length} and a positive round.`);
+  }
+  const state = structuredClone(previous ?? createRun(['fox']));
+  const encounter = level - 1;
+  state.encounter = encounter;
+  state.path = Array.from({ length: level }, (_, index) =>
+    index === encounter ? 'steady' : state.path[index] ?? 'steady');
+  delete state.mysteryReward;
+  if (state.players.every(({ hp }) => hp <= 0)) {
+    for (const player of state.players) player.hp = player.maxHp;
+  }
+  beginEncounter(state, round);
+  return state;
 }
 
 export function createRun(critterIds, seed = Date.now(), startingDecks, companions, { simultaneous = false } = {}) {
