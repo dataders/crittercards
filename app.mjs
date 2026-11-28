@@ -37,6 +37,8 @@ const soundtrack = document.querySelector('#soundtrack');
 const musicToggle = document.querySelector('#music-toggle');
 const mutationIndex = document.querySelector('#mutation-index');
 const mutationIndexSummary = mutationIndex.querySelector('#mutation-index-summary');
+const equipRarest = mutationIndex.querySelector('#equip-rarest');
+const equipRarestStatus = mutationIndex.querySelector('#equip-rarest-status');
 const mutationIndexAnimals = mutationIndex.querySelector('#mutation-index-animals');
 const shareDialog = document.querySelector('#share-dialog');
 const battleDeck = document.querySelector('#battle-deck');
@@ -600,6 +602,7 @@ function recruitName(key) {
 
 function renderMutationIndex() {
   refreshMutationCollection();
+  equipRarest.disabled = variants.size === 0;
   const animals = Object.keys(CRITTER_UNLOCKS);
   const kinds = Object.keys(MUTATIONS);
   const odds = Object.values(MUTATIONS).map(({ name, odds }) => `${name} 1 in ${odds}`).join(', ');
@@ -623,6 +626,24 @@ function renderMutationIndex() {
     </article>`;
   }).join('');
 }
+
+equipRarest.addEventListener('click', () => {
+  refreshMutationCollection();
+  const kinds = Object.keys(MUTATIONS).sort((a, b) => MUTATIONS[b].odds - MUTATIONS[a].odds);
+  const rarest = Object.keys(CRITTER_UNLOCKS).flatMap((id) => {
+    const skin = kinds.find((kind) => variants.has(recruitKey(id, kind)));
+    return skin ? [[id, skin]] : [];
+  });
+  const equipped = Object.fromEntries([...skinPreferences, ...rarest]);
+  if (!writeStorage(localStorage, mutationCollectionKey, { variants: [...variants], equipped })) {
+    equipRarestStatus.textContent = 'This browser could not save the equipped skins.';
+    return;
+  }
+  for (const [id, skin] of rarest) skinPreferences.set(id, skin);
+  renderMutationIndex();
+  render();
+  equipRarestStatus.textContent = `Equipped the rarest owned skin for ${rarest.length} ${rarest.length === 1 ? 'animal' : 'animals'}.`;
+});
 
 mutationIndex.addEventListener('change', (event) => {
   const { skinAnimal: id } = event.target.dataset;
@@ -1498,7 +1519,7 @@ document.addEventListener('click', async (event) => {
     game.querySelector('[data-do="toggle-godot-controls"]')?.focus({ preventScroll: true });
     return;
   }
-  if (action === 'mutation-index') { renderMutationIndex(); mutationIndex.showModal(); return; }
+  if (action === 'mutation-index') { equipRarestStatus.textContent = ''; renderMutationIndex(); mutationIndex.showModal(); return; }
   ui.error = '';
   ui.notice = '';
   if (action === 'copy-recovery' && ui.room?.seat === 0) {
