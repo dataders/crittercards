@@ -58,7 +58,9 @@ test('soundtrack downloads retain metadata, validators, and byte-accurate partia
 test('Godot preview serves a same-origin launcher and cacheable WebAssembly', async () => {
   const launcher = await request('/godot');
   assert.equal(launcher.status, 200);
-  assert.match(launcher.body.toString(), /godot-client\.mjs/);
+  assert.match(launcher.body.toString(), /id="godot-battle"/);
+  const classic = await request('/');
+  assert.equal(launcher.body.toString(), classic.body.toString());
   const shell = await request('/godot-preview/');
   assert.equal(shell.status, 200);
   assert.match(shell.body.toString(), /index\.wasm/);

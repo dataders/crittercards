@@ -23,6 +23,7 @@ const staticFiles = new Set([
   '/audio.mjs', '/solo-progress.mjs', '/combat-input.mjs', '/combat-effects.mjs', '/data.mjs', '/storage.mjs', '/view-state.mjs', '/views.mjs',
   '/assets/crittercards-soundtrack.zip', enchantedWoodsAlbum,
   '/godot-client.html', '/godot-client.css', '/godot-client.mjs',
+  '/tutorial.css', '/tutorial.mjs',
   ...['godot', 'godot-third-party', 'card-framework'].map((name) => '/godot-preview/licenses/' + name + '.txt'),
   ...['html', 'js', 'wasm', 'pck', 'png', 'icon.png', 'apple-touch-icon.png',
     'audio.worklet.js', 'audio.position.worklet.js'].map((ext) => '/godot-preview/index.' + ext),
@@ -270,7 +271,7 @@ function recordCombatRevision(room, seat, previous) {
 
 async function serveStatic(request, response, pathname) {
   const download = pathname === hourSoundtrackDownload;
-  const landing = { '/': '/index.html', '/godot': '/godot-client.html', '/godot-preview/': '/godot-preview/index.html' };
+  const landing = { '/': '/index.html', '/godot': '/index.html', '/godot-preview/': '/godot-preview/index.html' };
   const path = download ? `/assets/${hourSoundtrackFile}` : landing[pathname] ?? pathname;
   if (!['GET', 'HEAD'].includes(request.method) || (!staticFiles.has(path) && !assetPath.test(path))) {
     throw new RequestError(404, 'Page not found.');

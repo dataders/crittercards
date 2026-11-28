@@ -16,6 +16,7 @@ const nonTargetedIntents = new Set(['guard', 'shadowWard', 'mendRivals', 'rally'
 const targetedIntents = new Set(['attack', 'frailAttack', 'crownCurse']);
 
 export const saveKey = 'crittercards.save.v1';
+export const godotSoloSaveKey = 'crittercards.godot-solo.v1';
 
 export function readStorage(storage, key, fallback) {
   try { return JSON.parse(storage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -37,6 +38,18 @@ export function savedRunStatus(storage) {
     if (raw === null) return {};
     const saved = JSON.parse(raw);
     return validateSavedRun(saved) ? { saved } : { corrupt: true };
+  } catch {
+    return { corrupt: true };
+  }
+}
+
+export function godotSoloSaveStatus(storage) {
+  try {
+    const raw = storage.getItem(godotSoloSaveKey);
+    if (raw === null) return {};
+    const saved = { version: 1, state: JSON.parse(raw) };
+    if (['victory', 'defeat'].includes(saved.state?.phase)) return {};
+    return saved.state?.players?.length === 1 && validateSavedRun(saved) ? { saved } : { corrupt: true };
   } catch {
     return { corrupt: true };
   }

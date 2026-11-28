@@ -9,6 +9,14 @@ func _get_drag_data(_at: Vector2) -> Variant:
 		return null
 	var preview := Label.new()
 	preview.text = card.card_name
-	preview.add_theme_color_override("font_color", Color("#ffdaad"))
+	preview.add_theme_color_override("font_color", Color("#fff0d4"))
+	var backdrop := StyleBoxFlat.new()
+	backdrop.bg_color = Color("#172a21")
+	backdrop.set_corner_radius_all(5)
+	backdrop.content_margin_left = 8
+	backdrop.content_margin_right = 8
+	backdrop.content_margin_top = 5
+	backdrop.content_margin_bottom = 5
+	preview.add_theme_stylebox_override("normal", backdrop)
 	set_drag_preview(preview)
 	return card

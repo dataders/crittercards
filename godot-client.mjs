@@ -5,11 +5,13 @@ import {
 import {
   ACTS, CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, HARD_PERKS, MERCHANTS, MUTATIONS, POTIONS, TRAIL,
   getEncounter, hardPerkOptions, levelPerkChoices, parseRecruitKey, potionPrice, POTION_LIMIT, LEVELS_PER_ACT,
-  meetsRecruitmentRequirement, trailPosition, SKIP_FIGHT_ROUTE,
+  meetsRecruitmentRequirement, recruitKey, trailPosition, SKIP_FIGHT_ROUTE,
 } from './data.mjs';
 import { readStorage, writeStorage } from './storage.mjs';
 import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, recoverRoom, resumeRoom } from './transport.mjs';
-import { art, battleCardViews, escape, intentLabel, titleScreen } from './views.mjs';
+import { art, battleCardViews, escape, intentBadgeAmount, intentLabel, titleScreen } from './views.mjs';
+import { createTutorial } from './tutorial.mjs';
+import { createAudioController } from './audio.mjs';
 
 const controls = document.querySelector('#controls');
 const combat = document.querySelector('#combat');
@@ -28,11 +30,31 @@ const mutationKey = 'crittercards.mutations.v1';
 const collectionKey = 'crittercards.collection.v1';
 const progressKey = 'crittercards.progress.v1';
 const soloKey = 'crittercards.godot-solo.v1';
+const invite = new URL(location.href).searchParams.get('room')?.toUpperCase();
+const inviteCode = /^[A-Z2-9]{6}$/.test(invite ?? '') ? invite : '';
+const tutorialButton = document.querySelector('#open-tutorial');
+const tutorial = createTutorial({
+  storageKey: 'crittercards.godot-tutorial.v1',
+  returnFocus: () => tutorialButton,
+  godot: true,
+});
+tutorialButton.addEventListener('click', tutorial.open);
+const musicToggle = document.querySelector('#music-toggle');
+const music = createAudioController(document.querySelector('#soundtrack'), musicToggle, localStorage);
+musicToggle.addEventListener('click', () => music.toggle(state()));
+document.querySelector('#soundtrack-link').addEventListener('click', music.pause);
+const shareDialog = document.querySelector('#share-dialog');
+const shareLink = document.querySelector('#share-link');
+const shareApps = document.querySelector('#share-apps');
+const shareStatus = document.querySelector('#share-status');
+const mutationIndex = document.querySelector('#mutation-index');
+const mutationAnimals = document.querySelector('#mutation-animals');
 const starters = [...Object.keys(COUSINS), ...Object.keys(CRITTER_UNLOCKS).filter((id) => CRITTER_UNLOCKS[id].kind === 'starter')];
 let solo = null;
 let room = null;
 let reconnect = null;
-let lobbyScreen = 'title';
+let lobbyScreen = inviteCode ? 'online' : 'title';
+let shareData;
 let stopWatching;
 let delivery;
 let pending = false;
@@ -50,13 +72,103 @@ const options = (items) => items.map(([id, label]) => '<option value="' + escape
 const button = (label, action, data = '', disabled = false) =>
   '<button type="button" data-action="' + action + '" data-id="' + escape(data) + '"' + (disabled ? ' disabled' : '') + '>' + escape(label) + '</button>';
 
+function openShare(code) {
+  const url = new URL('/godot', location.href);
+  if (code) url.searchParams.set('room', code);
+  const title = 'Crittercards · The Hollow Trail';
+  const text = code ? 'Join my Crittercards room.' : 'Play Crittercards with me.';
+  shareData = { title, text, url: url.href };
+  shareDialog.querySelector('#share-title').textContent = code ? 'Share invite' : 'Share game';
+  shareLink.value = url.href;
+  shareDialog.querySelector('#share-email').href = 'mailto:?subject=' + encodeURIComponent(title) +
+    '&body=' + encodeURIComponent(text + '\r\n\r\n' + url.href);
+  shareApps.hidden = typeof navigator.share !== 'function' || navigator.canShare?.(shareData) === false;
+  shareStatus.textContent = '';
+  shareDialog.showModal();
+}
+
+document.querySelector('#open-share').addEventListener('click', () => openShare());
+shareApps.addEventListener('click', async () => {
+  const data = shareData;
+  try {
+    await navigator.share(data);
+    if (shareData === data) shareDialog.close();
+  } catch (error) {
+    if (shareData === data && error.name !== 'AbortError') shareStatus.textContent = 'Choose Email or copy the link to share it.';
+  }
+});
+shareDialog.querySelector('#share-copy').addEventListener('click', async () => {
+  const data = shareData;
+  try {
+    await navigator.clipboard.writeText(data.url);
+    if (shareData === data) shareStatus.textContent = 'Link copied.';
+  } catch {
+    if (shareData !== data || !shareDialog.open) return;
+    shareLink.focus();
+    shareLink.select();
+    shareStatus.textContent = 'The link is selected. Copy it to share.';
+  }
+});
+
+function readMutations() {
+  return readStorage(localStorage, mutationKey, { variants: [], equipped: {} });
+}
+
+function equippedSkin(id, mutations) {
+  const skin = mutations.equipped?.[id];
+  return mutations.variants?.includes(recruitKey(id, skin)) && MUTATIONS[skin] ? skin : null;
+}
+
+document.querySelector('#open-mutations').addEventListener('click', () => {
+  const mutations = readMutations();
+  const animals = Object.keys(CRITTER_UNLOCKS);
+  const kinds = Object.entries(MUTATIONS);
+  const owned = new Set(mutations.variants ?? []);
+  const count = animals.reduce((total, id) => total + kinds.filter(([kind]) => owned.has(recruitKey(id, kind))).length, 0);
+  mutationIndex.querySelector('#mutation-summary').textContent =
+    `${count} / ${animals.length * kinds.length} skins collected. Recruit a mutated rival to unlock its skin for everyone in co-op.`;
+  mutationAnimals.innerHTML = animals.map((id) => {
+    const critter = CRITTERS[id];
+    const skin = equippedSkin(id, mutations);
+    const unlocked = kinds.filter(([kind]) => owned.has(recruitKey(id, kind)));
+    return `<article class="mutation-entry">
+      ${art(id, 'mutation-portrait', critter.name, skin)}
+      <div><h3>${escape(critter.name)} <small>${escape(critter.animal)}</small></h3>
+        <ul class="mutation-chips">${kinds.map(([kind, { name, odds }]) => `
+          <li data-collected="${owned.has(recruitKey(id, kind))}">${escape(name)} · 1 in ${odds} · ${owned.has(recruitKey(id, kind)) ? 'Collected' : 'Missing'}</li>`).join('')}</ul>
+        ${unlocked.length ? `<label>Skin <select data-skin-animal="${id}" aria-label="Skin for ${escape(critter.name)}">
+          <option value="standard">Standard</option>
+          ${unlocked.map(([kind, { name }]) => `<option value="${kind}" ${skin === kind ? 'selected' : ''}>${escape(name)}</option>`).join('')}
+        </select></label>` : ''}
+      </div>
+    </article>`;
+  }).join('');
+  mutationIndex.showModal();
+});
+
+mutationAnimals.addEventListener('change', (event) => {
+  const id = event.target.dataset.skinAnimal;
+  const skin = event.target.value;
+  const mutations = readMutations();
+  if (!Object.hasOwn(CRITTER_UNLOCKS, id) || (skin !== 'standard' && !mutations.variants?.includes(recruitKey(id, skin)))) return;
+  mutations.equipped = { ...mutations.equipped, [id]: skin };
+  writeStorage(localStorage, mutationKey, mutations);
+  const activeSkin = equippedSkin(id, mutations);
+  const portrait = event.target.closest('.mutation-entry').querySelector('.mutation-portrait');
+  portrait.outerHTML = art(id, 'mutation-portrait', name(id), activeSkin);
+  const rosterPortrait = controls.querySelector(`input[name="critter"][value="${id}"] + .critter-art`);
+  if (rosterPortrait) rosterPortrait.outerHTML = art(id, 'critter-art', name(id), activeSkin);
+  delivery?.(JSON.stringify(combatModel()));
+});
+
 function characterPicker(pick = 'hudson', showCollection = false) {
   const owned = new Set([...starters, ...readStorage(localStorage, collectionKey, [])]);
+  const mutations = readMutations();
   const roster = Object.values(CRITTERS);
   const card = ({ id, name, animal, role }, locked = false) => `
     <label class="roster-card">
       <input type="radio" name="critter" value="${escape(id)}" ${locked ? 'disabled' : ''} ${id === pick ? 'checked' : ''}>
-      ${art(id, 'critter-art', name)}
+      ${art(id, 'critter-art', name, equippedSkin(id, mutations))}
       <span><strong>${escape(name)}</strong><small>${escape([animal, role].filter(Boolean).join(' · '))}</small>
       ${locked ? '<small>Recruit to play</small>' : ''}</span>
     </label>`;
@@ -82,7 +194,7 @@ function mutationName(key) {
 }
 
 function saveCollection(next) {
-  const variants = readStorage(localStorage, mutationKey, { variants: [], equipped: {} });
+  const variants = readMutations();
   const owned = new Set(variants.variants ?? []);
   const equipped = variants.equipped ?? {};
   const recruits = new Set(readStorage(localStorage, collectionKey, []));
@@ -187,11 +299,12 @@ function renderLobby() {
       ${soloSetup ? button('Begin the trail', 'solo') : button('Create room', 'host')}
       ${button('Back to title', 'back-to-title')}
     </div>
-    ${soloSetup ? '' : `<form id="join-form"><label>Room code <input name="code" required maxlength="6" autocomplete="off"></label><button>Join room</button></form>${restoreForm()}`}`;
+    ${soloSetup ? '' : `<form id="join-form"><label>Room code <input name="code" value="${escape(inviteCode)}" required maxlength="6" autocomplete="off"></label><button>Join room</button></form>${restoreForm()}`}`;
 }
 
 function render() {
   const next = state();
+  music.syncSoundtrack(next);
   const code = room?.seat === 0 ? room.recoveryCode : '';
   checkpoint.hidden = !code;
   if (!code) checkpoint.open = false;
@@ -243,6 +356,7 @@ function render() {
         ${room.publicMatch ? room.ready[seat()] ? `<p>Playing as ${escape(name(room.picks[seat()]))}.</p>` : characterPicker(pick, showCollection) : ''}
         <div class="choices">${button('Confirm deck', 'deck', '', room.ready[seat()])}
         ${seat() === 0 ? button('Begin the trail', 'start', '', !room.ready.every(Boolean)) : ''}
+        ${!room.publicMatch && seat() === 0 ? button('Share invite', 'share-invite') : ''}
         ${button(waiting ? 'Cancel matchmaking' : 'Leave preview room', 'leave')}</div>`;
     } else if (scene !== renderedScene) {
       renderLobby();
@@ -314,9 +428,7 @@ function combatModel() {
   if (next?.phase !== 'combat') return { active: false };
   const player = next.players[seat()];
   const enabled = !pending && canTakeTurn(next, seat());
-  const skinData = readStorage(localStorage, mutationKey, { variants: [], equipped: {} });
-  const chosenSkin = skinData.equipped?.[player.critterId];
-  const skin = skinData.variants?.includes(player.critterId + ':' + chosenSkin) ? chosenSkin : null;
+  const skin = equippedSkin(player.critterId, readMutations());
   const card = (id, index) => {
     const rule = CARDS[id];
     return { id, index, name: rule.name, cost: String(rule.cost),
@@ -325,13 +437,16 @@ function combatModel() {
   };
   return {
     active: true, enabled, targeting: selection !== null, round: next.round, title: getEncounter(next).name,
-    player: { name: name(player.critterId), animal: player.critterId, hp: player.hp, block: player.block, skin },
+    player: { name: name(player.critterId), animal: player.critterId, hp: player.hp, maxHp: player.maxHp, block: player.block, skin },
     energy: player.energy, draw: player.drawPile.length,
     hand: player.hand.map(card), discard: player.discardPile.map(card),
     companion: Boolean(freeMoveAnimal(next, player) && !player.companionUsed && enabled),
     potions: (player.potions ?? []).map((id) => POTIONS[id].name),
     rivals: next.enemies.map((enemy, index) => ({
-      index, name: rivalName(enemy), animal: enemy.animal, hp: enemy.hp, block: enemy.block, skin: enemy.mutation,
+      index, name: rivalName(enemy), animal: enemy.animal, hp: enemy.hp, maxHp: enemy.maxHp, block: enemy.block, skin: enemy.mutation,
+      vulnerable: enemy.vulnerable, frail: enemy.frail,
+      intentType: enemy.intent?.type,
+      intentAmount: intentBadgeAmount(enemy.intent, enemy, next),
       intent: intentLabel(enemy.intent, enemy, next, true),
     })),
   };
@@ -433,6 +548,8 @@ controls.addEventListener('click', (event) => {
   const control = event.target.closest('[data-action]');
   if (!control || pending) return;
   const { action, id } = control.dataset;
+  music.startMusic(state());
+  if (action === 'share-invite' && room && !room.publicMatch && seat() === 0) return openShare(room.code);
   if (action === 'open-setup' || action === 'back-to-title') {
     message();
     lobbyScreen = action === 'open-setup' ? id : 'title';
@@ -492,6 +609,7 @@ controls.addEventListener('click', (event) => {
 controls.addEventListener('submit', (event) => {
   event.preventDefault();
   if (pending) return;
+  music.startMusic(state());
   const values = new FormData(event.target);
   if (event.target.id === 'join-form') return run(async () => {
     const pick = character();
@@ -507,6 +625,10 @@ controls.addEventListener('submit', (event) => {
     recruitId: recruit?.id ?? null, recruitMutation: recruit?.mutation ?? null });
 });
 
-reconnect = readStorage(sessionStorage, roomKey, null);
+const savedRoom = readStorage(sessionStorage, roomKey, null);
+reconnect = !inviteCode || inviteCode === savedRoom?.code ? savedRoom : null;
 if (reconnect) run(async () => { attach(await resumeRoom(reconnect.code, reconnect.token)); });
-else render();
+else {
+  render();
+  if (!inviteCode && !tutorial.seen() && !readStorage(localStorage, soloKey, null)) tutorial.open();
+}

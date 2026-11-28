@@ -73,10 +73,29 @@ function allyCard(player, seat, state, skin) {
   </div>`;
 }
 
+const teamIntents = ['eclipse', 'teamAttack', 'openingSurge'];
+const defenseIntents = ['guard', 'shadowWard'];
+const attackIntents = ['attack', 'frailAttack', 'crownCurse', ...teamIntents];
+const intentBlock = (intent, enemy) => Math.max(0, intent.amount - (enemy.frail ? FRAIL_BLOCK_LOSS : 0));
+const intentDamage = (intent, enemy, player) =>
+  Math.floor(intent.amount * matchup(CRITTERS[enemy.animal].type, CRITTERS[player.critterId].type));
+const intentVictim = (intent, state) => state.players[intent.target]?.hp > 0
+  ? intent.target : state.players.findIndex((player) => player.hp > 0);
+
+export function intentBadgeAmount(intent, enemy, state) {
+  if (!intent) return '';
+  if (defenseIntents.includes(intent.type)) return String(intentBlock(intent, enemy));
+  if (!attackIntents.includes(intent.type)) return '';
+  const targets = teamIntents.includes(intent.type)
+    ? state.players.filter((player) => player.hp > 0)
+    : [state.players[intentVictim(intent, state)]].filter(Boolean);
+  return targets.map((player) => intentDamage(intent, enemy, player)).join('/');
+}
+
 export function intentLabel(intent, enemy, state, brief = false) {
   if (!intent) return '';
-  if (intent.type === 'guard') return `Gains ${Math.max(0, intent.amount - (enemy.frail ? FRAIL_BLOCK_LOSS : 0))} Block`;
-  if (intent.type === 'shadowWard') return `Shadow Ward · gains ${Math.max(0, intent.amount - (enemy.frail ? FRAIL_BLOCK_LOSS : 0))} Block and heals 8`;
+  if (intent.type === 'guard') return `Gains ${intentBlock(intent, enemy)} Block`;
+  if (intent.type === 'shadowWard') return `Shadow Ward · gains ${intentBlock(intent, enemy)} Block and heals 8`;
   if (intent.type === 'mendRivals') {
     const rule = `Heals other living rivals for up to ${intent.amount} HP each`;
     if (!state.enemies?.includes(enemy)) return rule;
@@ -93,8 +112,8 @@ export function intentLabel(intent, enemy, state, brief = false) {
   if (intent.type === 'spentSurge') return 'Opening Surge spent';
   if (intent.type === 'brokenGuard') return 'Guard broken · skips its action';
   const name = (seat) => state.players.length === 1 ? 'you' : `${CRITTERS[state.players[seat].critterId].name} (P${seat + 1})`;
-  const damage = (seat) => Math.floor(intent.amount * matchup(CRITTERS[enemy.animal].type, CRITTERS[state.players[seat].critterId].type));
-  if (['eclipse', 'teamAttack', 'openingSurge'].includes(intent.type)) {
+  const damage = (seat) => intentDamage(intent, enemy, state.players[seat]);
+  if (teamIntents.includes(intent.type)) {
     const hits = state.players.filter((player) => player.hp > 0).map((player) => `${name(player.id)} for ${damage(player.id)}`).join(', ');
     if (intent.type === 'openingSurge') {
       const count = intent.attacksRemaining;
@@ -106,7 +125,7 @@ export function intentLabel(intent, enemy, state, brief = false) {
     }
     return `${intent.type === 'eclipse' ? 'Eclipse · ' : ''}Hits ${hits}${intent.type === 'eclipse' ? ' and applies Vulnerable' : ''}`;
   }
-  const victim = state.players[intent.target]?.hp > 0 ? intent.target : state.players.findIndex((player) => player.hp > 0);
+  const victim = intentVictim(intent, state);
   if (intent.type === 'crownCurse') return `Crown Curse · hits ${name(victim)} for ${damage(victim)}, applies Frail and Vulnerable`;
   return `Hits ${name(victim)} for ${damage(victim)}${intent.type === 'frailAttack' ? ' and applies Frail' : ''}`;
 }
