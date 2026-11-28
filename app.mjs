@@ -1288,6 +1288,28 @@ function carryOverDevUnlocks() {
     .map((id) => `<option value="${escape(id)}">${escape(CRITTERS[id].name)} · ${escape(CRITTERS[id].animal)}</option>`).join('');
   unlock.elements.mutation.insertAdjacentHTML('beforeend', Object.entries(MUTATIONS)
     .map(([id, { name }]) => `<option value="${escape(id)}">${escape(name)}</option>`).join(''));
+  document.querySelector('#dev-unlock-all').addEventListener('click', () => {
+    if (!devUnlocked || ui.room || ui.reconnect) return;
+    const animals = Object.keys(CRITTER_UNLOCKS);
+    const kinds = Object.keys(MUTATIONS);
+    if (!writeStorage(localStorage, collectionKey, [...new Set([...collection, ...animals])])) {
+      devStatus.textContent = 'This browser could not save the unlocks.';
+      return;
+    }
+    animals.forEach((id) => collection.add(id));
+    refreshMutationCollection();
+    const skins = animals.flatMap((id) => kinds.map((kind) => recruitKey(id, kind)));
+    if (writeStorage(localStorage, mutationCollectionKey, {
+      variants: [...new Set([...variants, ...skins])],
+      equipped: Object.fromEntries(skinPreferences),
+    })) {
+      skins.forEach((key) => variants.add(key));
+      devStatus.textContent = `All ${animals.length} animals and ${skins.length} mutations are unlocked.`;
+    } else {
+      devStatus.textContent = 'All animals were unlocked, but this browser could not save the mutations.';
+    }
+    render();
+  });
   unlock.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!devUnlocked || ui.room || ui.reconnect) return;
