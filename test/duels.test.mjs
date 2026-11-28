@@ -3,8 +3,28 @@ import test from 'node:test';
 import { applyAction, canTakeTurn, createDuel, duelOpponent } from '../game.mjs';
 import { combat } from '../views.mjs';
 
+function readyDuel(state) {
+  for (const player of [0, 1]) state = applyAction(state, { type: 'duelReady', player });
+  return state;
+}
+
+test('both fighters see one coin flip and must confirm it before combat', () => {
+  const flipped = createDuel(['fox', 'hare'], 3);
+  assert.equal(flipped.phase, 'duelFlip');
+  assert.equal(flipped.firstSeat, 1);
+  assert.deepEqual(flipped.flipReady, [false, false]);
+  assert.throws(() => applyAction(flipped, { type: 'endTurn', player: 1 }), /confirm the coin flip/);
+  const waiting = applyAction(flipped, { type: 'duelReady', player: 0 });
+  assert.equal(waiting.phase, 'duelFlip');
+  assert.deepEqual(waiting.flipReady, [true, false]);
+  assert.equal(applyAction(waiting, { type: 'duelReady', player: 0 }).phase, 'duelFlip');
+  const combat = applyAction(waiting, { type: 'duelReady', player: 1 });
+  assert.equal(combat.phase, 'combat');
+  assert.equal(combat.activePlayer, flipped.firstSeat);
+});
+
 test('duel combat alternates turns and keeps support effects on the caster', () => {
-  let state = createDuel(['fox', 'hare'], 2);
+  let state = readyDuel(createDuel(['fox', 'hare'], 2));
   assert.equal(state.phase, 'combat');
   assert.equal(state.players[0].hand.length, 5);
   assert.throws(() => applyAction(state, { type: 'endTurn', player: 1 }), /your turn/);
@@ -39,7 +59,7 @@ test('duel combat alternates turns and keeps support effects on the caster', () 
 
 test('the second fighter gets 10 Block before any move in every duel round', () => {
   for (const seed of [2, 3]) {
-    let state = createDuel(['fox', 'hare'], seed);
+    let state = readyDuel(createDuel(['fox', 'hare'], seed));
     const first = state.activePlayer;
     const second = 1 - first;
     assert.equal(state.players[first].block, 0);

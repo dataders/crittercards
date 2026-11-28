@@ -82,7 +82,9 @@ function connect(data) {
             JSON.stringify(before.deck) === JSON.stringify(latest.deck);
           const sameDraft = action.type === 'draft' && canRetryDraft(before.state, latest.state, seat);
           const sameCamp = action.type === 'camp' && canRetryCamp(before.state, latest.state, seat);
-          if (!sameSetup && !sameDraft && !sameCamp) throw error;
+          const sameFlip = action.type === 'duelReady' && before.state?.phase === 'duelFlip' &&
+            latest.state?.phase === 'duelFlip' && before.state.runId === latest.state.runId && !latest.state.flipReady[seat];
+          if (!sameSetup && !sameDraft && !sameCamp && !sameFlip) throw error;
         }
       }
     },
