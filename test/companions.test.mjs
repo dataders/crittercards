@@ -52,7 +52,7 @@ test('a saved battle keeps the companion and whether its strike was used', () =>
 
 test('every animal has a distinct usable companion ability', () => {
   const animals = Object.values(CRITTERS).filter((critter) => critter.animal);
-  assert.equal(animals.length, 30);
+  assert.equal(animals.length, 31);
   const patterns = new Set();
   for (const animal of animals) {
     const ability = COMPANION_ABILITIES[animal.id];

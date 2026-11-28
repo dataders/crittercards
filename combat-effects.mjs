@@ -90,6 +90,7 @@ const cards = {
   stagSignature: ['brace', 'orbit', '#bee79a', '♧'],
   bearSignature: ['stomp', 'wave', '#d7cbb4', '⬣'],
   wolverineSignature: ['peck', 'impact', '#fba788', '⟩'],
+  eclipseNightfall: ['cast', 'burst', '#b68cff', '☾'],
 };
 
 const companions = {
@@ -123,6 +124,7 @@ const companions = {
   stag: ['brace', 'wall', '#d6e8ab', '♧'],
   bear: ['stomp', 'impact', '#ecc08c', '✸'],
   wolverine: ['peck', 'slash', '#ffc291', '⟋'],
+  dragon: ['charge', 'impact', '#8258df', '✦'],
 };
 
 const rivals = {
