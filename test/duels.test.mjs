@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyAction, canTakeTurn, createDuel, duelOpponent } from '../game.mjs';
+import { advanceDuelFlip, applyAction, canTakeTurn, createDuel, duelOpponent } from '../game.mjs';
 import { combat } from '../views.mjs';
 
 function readyDuel(state) {
-  for (const player of [0, 1]) state = applyAction(state, { type: 'duelReady', player });
-  return state;
+  return advanceDuelFlip(state, state.startsAt);
 }
 
-test('both fighters see one coin flip and must confirm it before combat', () => {
-  const flipped = createDuel(['fox', 'hare'], 3);
+test('combat starts automatically after a five-second coin flip', () => {
+  const flipped = createDuel(['fox', 'hare'], 3, undefined, undefined, 1000);
   assert.equal(flipped.phase, 'duelFlip');
   assert.equal(flipped.firstSeat, 1);
-  assert.deepEqual(flipped.flipReady, [false, false]);
-  assert.throws(() => applyAction(flipped, { type: 'endTurn', player: 1 }), /confirm the coin flip/);
-  const waiting = applyAction(flipped, { type: 'duelReady', player: 0 });
-  assert.equal(waiting.phase, 'duelFlip');
-  assert.deepEqual(waiting.flipReady, [true, false]);
-  assert.equal(applyAction(waiting, { type: 'duelReady', player: 0 }).phase, 'duelFlip');
-  const combat = applyAction(waiting, { type: 'duelReady', player: 1 });
+  assert.equal(flipped.startsAt, 6000);
+  assert.throws(() => applyAction(flipped, { type: 'endTurn', player: 1 }), /after the coin flip/);
+  assert.equal(advanceDuelFlip(flipped, 5999), flipped);
+  const combat = advanceDuelFlip(flipped, 6000);
+  assert.equal(advanceDuelFlip(combat, 7000), combat);
   assert.equal(combat.phase, 'combat');
   assert.equal(combat.activePlayer, flipped.firstSeat);
 });

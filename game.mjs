@@ -320,17 +320,25 @@ export function duelOpponent(state, seat) {
   return { animal: critterId, name: CRITTERS[critterId].name, hp, maxHp, block, vulnerable, frail, poison, marked, intent: null };
 }
 
-export function createDuel(critterIds, seed, decks, companions) {
+export function createDuel(critterIds, seed, decks, companions, now = Date.now()) {
   const state = createRun(critterIds, seed, decks, companions);
   if (state.players.length !== 2) throw new Error('A duel needs two players.');
   Object.assign(state, {
     duel: true, phase: 'duelFlip', round: 1, firstSeat: seed & 1,
-    flipReady: [false, false], combatEffects: [],
+    startsAt: now + 5000, combatEffects: [],
   });
   for (const player of state.players) {
     Object.assign(player, { strength: 0, vulnerable: 0, frail: 0, drawPile: shuffle(state, player.deck) });
   }
   return state;
+}
+
+export function advanceDuelFlip(state, now) {
+  if (state?.phase !== 'duelFlip' || now < state.startsAt) return state;
+  const next = structuredClone(state);
+  next.phase = 'combat';
+  beginDuelTurn(next, next.firstSeat);
+  return next;
 }
 
 function beginDuelTurn(state, seat) {
@@ -357,16 +365,7 @@ function finishDuel(state, winner) {
 }
 
 function applyDuelAction(state, action) {
-  if (state.phase === 'duelFlip') {
-    if (action.type !== 'duelReady') throw new Error('Both players must confirm the coin flip before combat.');
-    const next = structuredClone(state);
-    next.flipReady[action.player] = true;
-    if (next.flipReady.every(Boolean)) {
-      next.phase = 'combat';
-      beginDuelTurn(next, next.firstSeat);
-    }
-    return next;
-  }
+  if (state.phase === 'duelFlip') throw new Error('Combat starts after the coin flip.');
   if (!canTakeTurn(state, action.player)) throw new Error('Wait for your turn in the duel.');
   const next = structuredClone(state);
   const player = next.players[action.player];

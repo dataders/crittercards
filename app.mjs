@@ -781,7 +781,6 @@ function rewards(state) {
 }
 
 function duelFlipScreen(state, animate) {
-  const { seat } = ui.room;
   const first = state.firstSeat;
   const face = first === 0 ? 'Heads' : 'Tails';
   const fighter = (index) => `${CRITTERS[state.players[index].critterId].name} (${playerName(index)})`;
@@ -791,11 +790,7 @@ function duelFlipScreen(state, animate) {
     <div class="duel-coin${animate ? ' duel-coin-flip' : ''}" aria-hidden="true">${face === 'Heads' ? 'H' : 'T'}</div>
     <p class="duel-flip-result"><strong>${face}!</strong> ${escape(fighter(first))} goes first.</p>
     <p>${escape(fighter(1 - first))} goes second and starts each round with 10 Block.</p>
-    <div class="turn-actions">
-      ${state.flipReady[seat]
-        ? '<p role="status">Waiting for your opponent to confirm.</p>'
-        : button('Ready to duel', 'duel-ready', { style: 'primary', disabled: ui.pending })}
-    </div>
+    <p role="status">Combat starts automatically.</p>
   </section>`;
 }
 
@@ -1668,7 +1663,6 @@ document.addEventListener('click', async (event) => {
     ui.companions[seat] = id;
   }
   if (action === 'ready' && ui.room) return dispatch({ type: 'deck' });
-  if (action === 'duel-ready' && ui.room) return dispatch({ type: 'duelReady' });
   if (action === 'start') {
     startMusic(state);
     if (ui.room) return dispatch({ type: 'start' });
