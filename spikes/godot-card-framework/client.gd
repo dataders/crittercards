@@ -8,14 +8,26 @@ const SKIN_SHADERS := {
 	"shiny": preload("res://invert.gdshader"),
 	"rainbow": preload("res://rainbow.gdshader"),
 }
+const AREA_ART := [
+	preload("res://assets/hollow-battle.webp"),
+	preload("res://assets/drowned-canopy-battle.webp"),
+	preload("res://assets/thorn-court-battle.webp"),
+]
+const SHIELD_POINTS := [Vector2(0, 1), Vector2(10, 1), Vector2(9, 7), Vector2(5, 11), Vector2(1, 7)]
+const SWORD_POINTS := [Vector2(10, 0), Vector2(10, 3), Vector2(5, 8), Vector2(6, 9),
+	Vector2(5, 10), Vector2(3, 8), Vector2(1, 10), Vector2(0, 9), Vector2(2, 7),
+	Vector2(0, 5), Vector2(1, 4), Vector2(2, 5), Vector2(7, 0)]
 
 var bridge: JavaScriptObject
 var callback: JavaScriptObject
 var rivals := VBoxContainer.new()
 var potion_row := HBoxContainer.new()
+var player_vitals: HBoxContainer
 var last_rivals: Array = []
 var last_potions: Array = []
 var has_combat := false
+var is_targeting := false
+var reduced_motion := false
 var portraits := {}
 var skin_materials := {}
 
@@ -35,6 +47,10 @@ func _ready() -> void:
 	labels.enemy.hide()
 	bramble.hide()
 	hand.max_hand_size = 15
+	discard.card_face_up = false
+	discard.max_stack_display = draw_pile.max_stack_display
+	discard.stack_display_gap = draw_pile.stack_display_gap
+	_make_label("discard_title", "Discard pile", 17)
 	_make_button("companion", "Companion", _input_action.bind("companion"))
 	for pile in ["draw", "discard"]:
 		_make_button(pile + "_pile", "", _input_action.bind(pile))
@@ -48,6 +64,8 @@ func _ready() -> void:
 	potion_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(rivals)
 	add_child(potion_row)
+	player_vitals = _vitals(true)
+	add_child(player_vitals)
 	resized.connect(_layout)
 	_layout()
 	callback = JavaScriptBridge.create_callback(_receive)
@@ -62,12 +80,14 @@ func _layout() -> void:
 	var arena_y := clampf((floor_y - 620.0) * 0.25 + 86.0, 86.0, 210.0)
 	_place(hudson, Vector2(center * 0.48, arena_y), Vector2(110, 145))
 	_place(labels.player, Vector2(center * 0.48, arena_y + 150), Vector2(260, 36))
+	_place(player_vitals, Vector2(center * 0.48, arena_y + 188), Vector2(185, 22))
 	_place(rivals, Vector2(center * 1.46, arena_y), Vector2(minf(center * 0.97, 390), 160))
 	_place(potion_row, Vector2(center, floor_y - 310), Vector2(minf(size.x - 22, 610), 43))
 	_place(buttons.companion, Vector2(center - 98, floor_y - 62), Vector2(150, 46))
 	_place(buttons.turn, Vector2(center + 82, floor_y - 62), Vector2(150, 46))
 	_place(buttons.draw_pile, Vector2(62, floor_y - 278), Vector2(100, 244))
-	_place(buttons.discard_pile, Vector2(size.x - 62, floor_y - 252), Vector2(100, 218))
+	_place(buttons.discard_pile, Vector2(size.x - 62, floor_y - 278), Vector2(100, 244))
+	_place(labels.discard_title, Vector2(size.x - 62, labels.draw_title.position.y), Vector2(110, 25))
 
 
 func _receive(args: Array) -> void:
@@ -81,9 +101,17 @@ func _receive(args: Array) -> void:
 		has_combat = false
 		return
 	has_combat = true
+	is_targeting = model.targeting
+	reduced_motion = model.get("reducedMotion", false)
+	battle_background.texture = AREA_ART[clampi(int(model.get("area", 0)), 0, AREA_ART.size() - 1)]
 	labels.title.text = model.title
-	labels.player.text = "%s · %s HP · %s Block" % [model.player.name, int(model.player.hp), int(model.player.block)]
-	labels.status.text = "Round %s · %s energy%s" % [int(model.round), int(model.energy), " · Choose a rival" if model.targeting else ("" if model.enabled else " · Waiting")]
+	labels.player.text = "%s · %s HP" % [model.player.name, _health_text(model.player)]
+	_update_vitals(player_vitals, model.player)
+	var reserve := int(model.get("reserveEnergy", 0))
+	var energy_label := "%s energy" % int(model.energy)
+	if reserve > 0:
+		energy_label += " (+%s next turn)" % reserve
+	labels.status.text = "Round %s · %s%s" % [int(model.round), energy_label, " · Choose a rival" if is_targeting else ("" if model.enabled else " · Waiting")]
 	hudson.texture = _portrait(model.player.animal, model.player.skin)
 	_apply_skin(hudson, model.player.skin)
 
@@ -100,10 +128,14 @@ func _receive(args: Array) -> void:
 	for index in range(int(model.draw)):
 		backs.append({"id": "_back", "index": index, "name": "", "cost": "", "text": "", "enabled": false})
 	_sync_zones(model.hand, model.discard, backs)
-	labels.draw.text = "%s cards" % int(model.draw)
-	labels.discard.text = "Discard %s" % model.discard.size()
+	labels.draw.text = _pile_count(int(model.draw))
+	labels.discard.text = _pile_count(model.discard.size())
 	buttons.turn.disabled = not model.enabled
 	buttons.companion.disabled = not model.companion
+
+
+func _pile_count(count: int) -> String:
+	return "%s %s" % [count, "card" if count == 1 else "cards"]
 
 
 func _portrait(id: String, skin: Variant) -> Texture2D:
@@ -128,12 +160,13 @@ func _render_rivals(entries: Array) -> void:
 		rivals.remove_child(child)
 		child.queue_free()
 	for rival in entries:
+		var vulnerable := int(rival.get("vulnerable", 0))
+		var frail := int(rival.get("frail", 0))
+		var has_status: bool = rival.hp > 0 and (vulnerable > 0 or frail > 0)
 		var target := Button.new()
-		target.text = "%s · %s HP%s\n%s" % [
-			rival.name, int(rival.hp), " · %s Block" % int(rival.block) if rival.block else "", rival.intent
-		]
+		target.text = "%s · %s HP\n%s" % [rival.name, _health_text(rival), rival.intent]
 		target.tooltip_text = rival.intent
-		target.custom_minimum_size.y = 72
+		target.custom_minimum_size.y = 54
 		target.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		target.add_theme_font_size_override("font_size", 18)
 		target.disabled = rival.hp <= 0
@@ -149,9 +182,116 @@ func _render_rivals(entries: Array) -> void:
 		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_apply_skin(portrait, rival.skin)
 		row.add_child(portrait)
+		var details := VBoxContainer.new()
+		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var move := HBoxContainer.new()
+		if rival.hp > 0:
+			var icon := _intent_icon(rival.get("intentType", ""), rival.get("intentAmount", ""), rival.intent)
+			if icon != null:
+				move.add_child(icon)
 		target.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(target)
+		move.add_child(target)
+		details.add_child(move)
+		var vitals := _vitals(false)
+		_update_vitals(vitals, rival)
+		details.add_child(vitals)
+		if has_status:
+			var badges := HBoxContainer.new()
+			badges.add_theme_constant_override("separation", 6)
+			if vulnerable > 0:
+				badges.add_child(_status_badge("Vulnerable", vulnerable, Color("#ffc0a0"), "Takes 50% more damage from the next hit.", PackedVector2Array([Vector2(5, 0), Vector2(10, 5), Vector2(5, 10), Vector2(0, 5)])))
+			if frail > 0:
+				badges.add_child(_status_badge("Frail", frail, Color("#d7c3ff"), "Gains 3 less Block the next time it guards.", PackedVector2Array([Vector2(0, 1), Vector2(10, 1), Vector2(5, 10)])))
+			details.add_child(badges)
+		row.add_child(details)
 		rivals.add_child(row)
+
+
+func _health_text(unit: Dictionary) -> String:
+	var current := int(unit.hp)
+	var maximum := int(unit.get("maxHp", 0))
+	return "%s/%s" % [current, maximum] if maximum > 0 else str(current)
+
+
+func _intent_icon(kind: String, amount: String, description: String) -> PanelContainer:
+	var badge: PanelContainer
+	if kind in ["guard", "shadowWard"]:
+		badge = _status_badge(amount, 1, Color("#a8ddec"), "Defend · " + description, PackedVector2Array(SHIELD_POINTS), 1.7)
+	elif kind in ["attack", "frailAttack", "teamAttack", "eclipse", "openingSurge", "crownCurse"]:
+		badge = _status_badge(amount, 1, Color("#ffb194"), "Attack · " + description, PackedVector2Array(SWORD_POINTS), 1.7)
+	if badge != null:
+		badge.accessibility_name = badge.tooltip_text
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		badge.custom_minimum_size.y = 30
+	return badge
+
+
+func _vitals(ally: bool) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 7)
+	var bar := ProgressBar.new()
+	bar.name = "Health"
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 9
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for theme_name in ["background", "fill"]:
+		var style := StyleBoxFlat.new()
+		style.set_corner_radius_all(4)
+		style.bg_color = Color("#342925") if theme_name == "background" else (Color("#9fc494") if ally else Color("#df866d"))
+		bar.add_theme_stylebox_override(theme_name, style)
+	row.add_child(bar)
+	var shield := _status_badge("0", 1, Color("#c3e6f2"), "Block absorbs damage before it reaches HP.", PackedVector2Array(SHIELD_POINTS))
+	shield.name = "Block"
+	row.add_child(shield)
+	return row
+
+
+func _update_vitals(row: HBoxContainer, unit: Dictionary) -> void:
+	var bar := row.get_node("Health") as ProgressBar
+	bar.max_value = maxf(1, float(unit.get("maxHp", unit.hp)))
+	bar.value = float(unit.hp)
+	bar.tooltip_text = _health_text(unit) + " HP"
+	var shield := row.get_node("Block") as PanelContainer
+	var amount := int(unit.block)
+	shield.get_node("Text/Caption").text = str(amount)
+	shield.modulate.a = 1.0 if amount > 0 else 0.65
+	shield.accessibility_name = "%s Block" % amount
+
+
+func _status_badge(label: String, stacks: int, ink: Color, description: String, shape: PackedVector2Array, icon_scale: float = 1.0) -> PanelContainer:
+	var badge := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#172a21")
+	style.border_color = ink.darkened(0.45)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	style.content_margin_left = 6
+	style.content_margin_right = 6
+	badge.add_theme_stylebox_override("panel", style)
+	badge.tooltip_text = description
+	var row := HBoxContainer.new()
+	row.name = "Text"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(row)
+	var icon := Control.new()
+	icon.custom_minimum_size = Vector2(10, 11) * icon_scale
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var polygon := Polygon2D.new()
+	polygon.polygon = shape
+	polygon.color = ink
+	polygon.scale = Vector2.ONE * icon_scale
+	icon.add_child(polygon)
+	row.add_child(icon)
+	var caption := Label.new()
+	caption.name = "Caption"
+	caption.text = "%s ×%s" % [label, stacks] if stacks > 1 else label
+	caption.visible = not label.is_empty()
+	caption.add_theme_color_override("font_color", ink)
+	caption.add_theme_font_size_override("font_size", 20 if icon_scale > 1.0 else 14)
+	row.add_child(caption)
+	return badge
 
 
 func _render_potions(entries: Array) -> void:
@@ -217,6 +357,7 @@ func _new_card() -> Card:
 
 func _set_card(card: Card, info: Dictionary, in_hand: bool) -> void:
 	card.card_info = info
+	card.moving_speed = 1000000 if reduced_motion else 1600
 	card.card_name = info.name
 	var face: Button = card.get_node("FrontFace/TextureRect").get_child(0)
 	var card_text := "%s\n%s\n%s" % [info.cost, info.name, info.text]
@@ -231,7 +372,7 @@ func _can_play(card: Card) -> bool:
 
 
 func _can_drag_to(_pos: Vector2, value: Variant, _target: int) -> bool:
-	return value is Card and _can_play(value)
+	return value is Card and _can_play(value) and value.card_info.get("targeted", true)
 
 
 func _drag_to(_pos: Vector2, card: Variant, target: int) -> void:
@@ -245,6 +386,12 @@ func _play(card: Card) -> void:
 
 func _end_turn() -> void:
 	_input_action("end")
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if is_targeting and event.is_action_pressed("ui_cancel"):
+		_input_action("cancel")
+		get_viewport().set_input_as_handled()
 
 
 func _input_action(kind: String, index: int = -1, target: int = -1) -> void:

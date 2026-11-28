@@ -3,10 +3,22 @@ import test from 'node:test';
 
 import { applyAction, createRun, MERCHANTS, TRAIL } from '../game.mjs';
 import { SKIP_FIGHT_ROUTE } from '../data.mjs';
-import { advanceSoloRewardSave, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
+import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
 
 const saved = (state) => JSON.parse(JSON.stringify({ version: 1, state }));
 const apply = (state, action) => applyAction(state, { player: 0, ...action });
+
+test('classic checkpoints and Godot autosaves can coexist and are validated separately', () => {
+  const classic = saved(apply(createRun(['fox', 'hare'], 19), { type: 'route', routeId: 'steady' }));
+  const autosave = apply(createRun(['fox'], 20), { type: 'route', routeId: 'steady' });
+  const records = new Map([[saveKey, JSON.stringify(classic)], [godotSoloSaveKey, JSON.stringify(autosave)]]);
+  const storage = { getItem: (key) => records.get(key) ?? null };
+  assert.deepEqual(savedRunStatus(storage), { saved: classic });
+  assert.deepEqual(godotSoloSaveStatus(storage), { saved: saved(autosave) });
+  records.set(godotSoloSaveKey, JSON.stringify(classic.state));
+  assert.deepEqual(godotSoloSaveStatus(storage), { corrupt: true });
+  assert.deepEqual(savedRunStatus(storage), { saved: classic });
+});
 
 test('saved runs round-trip through all resumable phases and legacy optional fields', () => {
   const initial = createRun(['hudson', 'hare'], 19, undefined, ['fox', null]);

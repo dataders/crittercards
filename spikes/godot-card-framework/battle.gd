@@ -21,6 +21,7 @@ var draw_pile := Pile.new()
 var discard := Pile.new()
 var labels: Dictionary
 var buttons: Dictionary
+var battle_background: TextureRect
 var hudson: TextureRect
 var bramble: TextureRect
 var shield := 0
@@ -40,9 +41,9 @@ func _ready() -> void:
 
 
 func _setup_scene() -> void:
-	var background := _picture(BATTLE_ART)
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	battle_background = _picture(BATTLE_ART)
+	battle_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	battle_background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	var shade := ColorRect.new()
 	shade.color = Color(0.034, 0.072, 0.065, 0.57)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE

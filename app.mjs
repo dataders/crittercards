@@ -1,25 +1,34 @@
+import { createTutorial } from './tutorial.mjs';
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, CARD_UNLOCKS, BASE_CARDS, startingLibraryFor,
   ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter,
   ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth, previewMoveDamage,
-  getCardDescription, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
+  getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
 } from './game.mjs';
 import { deckLibrary, describeCard, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE } from './data.mjs';
 import { soloGoals, soloProgressKey, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
-import { advanceSoloRewardSave, readStorage, savedRewardChoices, savedRunStatus, saveKey, writeStorage } from './storage.mjs';
-import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentLabel, levelMeter, playerName, portraitAsset, progress, purse, trailLocation } from './views.mjs';
+import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, readStorage, savedRewardChoices, savedRunStatus, saveKey, writeStorage } from './storage.mjs';
+import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, progress, purse, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom } from './transport.mjs';
 
 const game = document.querySelector('#game');
+const godotMode = location.pathname === '/godot';
+const godotFrame = document.querySelector('#godot-battle');
+let godotControls = false;
+let godotDelivery;
+let godotLoadTimer;
+let godotLoadFailed = false;
+let godotAim = null;
+let godotTurn;
+let godotAutosave = false;
 const closeEffectHelp = createEffectHelp(game, document.querySelector('#effect-tooltip'));
 const runTools = document.querySelector('#run-tools');
 const soundtrack = document.querySelector('#soundtrack');
 const musicToggle = document.querySelector('#music-toggle');
-const rules = document.querySelector('#rules');
 const mutationIndex = document.querySelector('#mutation-index');
 const mutationIndexSummary = mutationIndex.querySelector('#mutation-index-summary');
 const mutationIndexAnimals = mutationIndex.querySelector('#mutation-index-animals');
@@ -32,31 +41,17 @@ const shareLink = document.querySelector('#share-link');
 const shareApps = document.querySelector('#share-apps');
 const shareStatus = document.querySelector('#share-status');
 let shareData;
-const tutorialContent = rules.querySelector('.tutorial-content');
-const tutorialSteps = [...rules.querySelectorAll('[data-tutorial-step]')];
-const tutorialProgress = rules.querySelector('#tutorial-progress');
-const tutorialBack = rules.querySelector('[data-do="tutorial-back"]');
-const tutorialNext = rules.querySelector('[data-do="tutorial-next"]');
-const tutorialNarrator = rules.querySelector('[data-tutorial-narrate]');
-const narrationLabel = tutorialNarrator.querySelector('[data-narration-label]');
-const narrationStatus = rules.querySelector('.tutorial-narration-status');
-const synthesizer = window.speechSynthesis;
-let tutorialUtterance = null;
-let tutorialStep = 0;
-tutorialNarrator.hidden = !synthesizer || typeof window.SpeechSynthesisUtterance !== 'function';
-const tutorialPicture = document.querySelector('#tutorial-picture');
-const pictureTitle = tutorialPicture.querySelector('#tutorial-picture-title');
-const pictureScroll = tutorialPicture.querySelector('#tutorial-picture-scroll');
-const pictureImage = pictureScroll.querySelector('img');
-const pictureZoom = tutorialPicture.querySelector('[data-picture-zoom]');
-let pictureTrigger;
 const invite = new URL(location.href).searchParams.get('room')?.toUpperCase() ?? '';
 const collectionKey = 'crittercards.collection.v1';
 const mutationCollectionKey = 'crittercards.mutations.v1';
 const progressKey = 'crittercards.progress.v1';
 const cardKey = 'crittercards.cards.v1';
 const roomKey = 'crittercards.room.v1';
-const tutorialKey = 'crittercards.tutorial.v1';
+const tutorial = createTutorial({
+  storageKey: godotMode ? 'crittercards.godot-tutorial.v1' : 'crittercards.tutorial.v1',
+  returnFocus: () => document.querySelector('.game-menu[open] [data-do="rules"], .game-menu:not([open]) summary'),
+  godot: godotMode,
+});
 const areaScenes = [
   { id: 'hollow', image: 'hollow-battle.webp', alt: 'Moonlit pines and a ruined stone arch', description: 'Follow the fireflies through old pines toward a moonlit stone arch.' },
   { id: 'canopy', image: 'drowned-canopy-battle.webp', alt: 'A flooded willow woodland with lights reflected in the water', description: 'Cross the flooded willows where lanterns glow beneath the mist.' },
@@ -64,95 +59,6 @@ const areaScenes = [
 ];
 const starterIds = [...Object.keys(COUSINS), ...Object.keys(CRITTER_UNLOCKS).filter((id) => CRITTER_UNLOCKS[id].kind === 'starter')];
 const { startMusic, syncSoundtrack, toggle: toggleMusic, pause: pauseMusic } = createAudioController(soundtrack, musicToggle, localStorage);
-
-function setNarrationStatus(text = '') {
-  narrationStatus.textContent = text;
-  narrationStatus.hidden = !text;
-}
-
-function stopTutorialNarration() {
-  if (!tutorialUtterance) return;
-  tutorialUtterance = null;
-  narrationLabel.textContent = 'Read aloud';
-  synthesizer.cancel();
-}
-
-tutorialNarrator.addEventListener('click', () => {
-  setNarrationStatus();
-  if (tutorialUtterance) {
-    stopTutorialNarration();
-    return;
-  }
-  const lesson = tutorialSteps[tutorialStep];
-  const introduction = tutorialStep === 0 ? 'Hi, I’m Pip the hare. Let’s learn how to play.' : '';
-  const text = [
-    introduction,
-    lesson.querySelector('h3').textContent.trim() + '.',
-    ...[...lesson.querySelectorAll('figcaption, .tutorial-copy p')].map((part) => part.textContent.trim()),
-  ].filter(Boolean).join(' ');
-  const utterance = new window.SpeechSynthesisUtterance(text);
-  utterance.lang = document.documentElement.lang || 'en';
-  utterance.rate = 0.93;
-  utterance.pitch = 1.13;
-  const finish = (event) => {
-    if (tutorialUtterance !== utterance) return;
-    tutorialUtterance = null;
-    narrationLabel.textContent = 'Read aloud';
-    if (event.type === 'error') setNarrationStatus('Read aloud is unavailable right now.');
-  };
-  utterance.addEventListener('end', finish);
-  utterance.addEventListener('error', finish);
-  tutorialUtterance = utterance;
-  narrationLabel.textContent = 'Stop reading';
-  try { synthesizer.speak(utterance); }
-  catch { finish({ type: 'error' }); }
-});
-
-function showTutorialStep(index) {
-  stopTutorialNarration();
-  setNarrationStatus();
-  tutorialStep = index;
-  tutorialSteps.forEach((step, position) => { step.hidden = position !== index; });
-  tutorialProgress.textContent = `Step ${index + 1} of ${tutorialSteps.length}`;
-  tutorialBack.hidden = index === 0;
-  tutorialNext.textContent = index === tutorialSteps.length - 1 ? 'Start playing' : 'Next';
-  tutorialContent.scrollTop = 0;
-}
-
-function openTutorial() {
-  showTutorialStep(0);
-  if (!rules.open) rules.showModal();
-  rules.querySelector('#rules-title').focus({ preventScroll: true });
-}
-
-rules.addEventListener('close', () => {
-  stopTutorialNarration();
-  writeStorage(localStorage, tutorialKey, true);
-  document.querySelector('.game-menu[open] [data-do="rules"], .game-menu:not([open]) summary')?.focus({ preventScroll: true });
-});
-
-function setPictureZoom(zoomed) {
-  pictureScroll.classList.toggle('is-zoomed', zoomed);
-  pictureZoom.textContent = zoomed ? 'Fit picture' : 'Zoom in';
-  pictureScroll.scrollTo(0, 0);
-}
-
-rules.addEventListener('click', (event) => {
-  const trigger = event.target.closest('[data-enlarge-picture]');
-  if (!trigger) return;
-  pictureTrigger = trigger;
-  const thumbnail = trigger.querySelector('img');
-  pictureTitle.textContent = tutorialSteps[tutorialStep].querySelector('h3').textContent;
-  pictureImage.alt = thumbnail.alt;
-  pictureImage.src = thumbnail.src;
-  pictureImage.style.setProperty('--picture-width', `${thumbnail.getAttribute('width')}px`);
-  setPictureZoom(false);
-  tutorialPicture.showModal();
-});
-
-pictureZoom.addEventListener('click', () => setPictureZoom(!pictureScroll.classList.contains('is-zoomed')));
-tutorialPicture.addEventListener('close', () => pictureTrigger?.focus({ preventScroll: true }));
-window.addEventListener('pagehide', stopTutorialNarration);
 
 function openShare(roomCode) {
   const url = new URL(location.href);
@@ -437,6 +343,7 @@ function soloGoalsPanel() {
 function lobby() {
   const room = ui.room;
   const { saved, corrupt } = !room ? savedRunStatus(localStorage) : {};
+  const autosave = godotMode && !room ? godotSoloSaveStatus(localStorage) : {};
   const showingSetup = ui.showSetup || room;
   const modes = `<div class="mode-picker" aria-label="Play mode">
     ${[['Single player', 'solo'], ['Share a screen', 'local'], ['Play with a room code', 'online']].map(([label, mode]) => {
@@ -445,14 +352,15 @@ function lobby() {
     }).join('')}
     ${!room ? button('Find a public match', 'public-match', { disabled: ui.pending }) : ''}
   </div>`;
-  if (!showingSetup) return `<section class="hero title-screen">
-    <img class="hero-art" src="assets/hollow-trail.webp" alt="">
-    <div class="hero-copy"><h1>The Hollow Trail</h1>
-      ${saved ? button('Continue saved game', 'continue', { style: 'primary' }) : ''}
-      ${corrupt ? `<div class="save-panel"><p>This saved game could not be loaded.</p>${button('Clear saved game', 'clear-save')}</div>` : ''}
-      ${modes}
-    </div>
-  </section>${soloGoalsPanel()}`;
+  if (!showingSetup) return titleScreen({
+    savedGame: [
+      saved ? button('Continue saved game', 'continue', { style: 'primary' }) :
+        corrupt ? `<div class="save-panel"><p>This saved game could not be loaded.</p>${button('Clear saved game', 'clear-save')}</div>` : '',
+      autosave.saved ? button('Continue Godot autosave', 'continue-autosave', { style: saved ? 'secondary' : 'primary' }) :
+        autosave.corrupt ? `<div class="save-panel"><p>This Godot autosave could not be loaded.</p>${button('Clear Godot autosave', 'clear-autosave')}</div>` : '',
+    ].join(''),
+    modes,
+  }) + soloGoalsPanel();
   const picks = room ? room.picks : ui.picks;
   const seat = room?.seat ?? ui.pickSeat;
   const companions = room?.companions ?? ui.companions;
@@ -942,6 +850,140 @@ function animateCombatMotion(motion) {
   }
 }
 
+function updateGodotBattle(state, primary) {
+  godotFrame.hidden = !primary;
+  if (state?.phase !== 'combat') {
+    godotAim = null;
+    godotTurn = undefined;
+    godotDelivery?.('{"active":false}');
+    return;
+  }
+  const seat = combatSeat(state, ui.room);
+  const player = state.players[seat];
+  if (!primary) {
+    godotAim = null;
+    godotDelivery?.('{"active":false}');
+    return;
+  }
+  if (!godotFrame.hasAttribute('src')) {
+    godotFrame.src = '/godot-preview/';
+    godotLoadTimer = setTimeout(() => {
+      godotLoadFailed = true;
+      render();
+    }, 12000);
+  }
+  const enabled = !ui.pending && canTakeTurn(state, seat) && (!ui.room || ui.room.seat === seat);
+  const card = (id, index) => ({
+    id, index, name: CARDS[id].name, cost: String(CARDS[id].cost),
+    text: getCardDescription(state, seat, id, { compact: true }),
+    enabled: enabled && canAffordCard(CARDS[id], player.energy),
+    selected: godotAim === index,
+    targeted: CARDS[id].target === 'enemy',
+  });
+  godotDelivery?.(JSON.stringify({
+    active: true, enabled, targeting: godotAim !== null, round: state.round, title: getEncounter(state).name,
+    area: trailPosition(state.encounter).actIndex,
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    player: { name: CRITTERS[player.critterId].name, animal: player.critterId, hp: player.hp, maxHp: player.maxHp, block: player.block, skin: equippedSkin(player.critterId) },
+    energy: player.energy, reserveEnergy: player.reserveEnergy, draw: player.drawPile.length, hand: player.hand.map(card), discard: player.discardPile.map(card),
+    companion: Boolean(freeMoveAnimal(state, player) && !player.companionUsed && enabled),
+    potions: (player.potions ?? []).map((id) => POTIONS[id].name),
+    rivals: state.enemies.map((enemy, index) => ({
+      index, name: [MUTATIONS[enemy.mutation]?.name, enemy.name].filter(Boolean).join(' '),
+      animal: enemy.animal, hp: enemy.hp, maxHp: enemy.maxHp, block: enemy.block, skin: enemy.mutation,
+      vulnerable: enemy.vulnerable, frail: enemy.frail,
+      intentType: enemy.intent?.type,
+      intentAmount: intentBadgeAmount(enemy.intent, enemy, state),
+      intent: intentLabel(enemy.intent, enemy, state, true),
+    })),
+  }));
+}
+
+function godotBattleTools(state) {
+  const seat = combatSeat(state, ui.room);
+  const player = state.players[seat];
+  const partner = state.players[1 - seat];
+  const rivals = `<ul class="godot-rival-health" aria-label="Rival health">${state.enemies.map((enemy) => `
+    <li><span>${escape([MUTATIONS[enemy.mutation]?.name, enemy.name].filter(Boolean).join(' '))}</span>
+    <strong>${enemy.hp}/${enemy.maxHp} HP</strong>
+    <span class="godot-block" aria-label="${enemy.block} Block">${enemy.block}</span>
+    <progress class="godot-health-meter" aria-label="${escape(enemy.name)} HP" value="${enemy.hp}" max="${enemy.maxHp}"></progress>
+    </li>`).join('')}</ul>`;
+  const aimChoices = godotAim === null || ui.pending || !canTakeTurn(state, seat) ? '' : state.enemies.map((enemy, target) => {
+    if (enemy.hp <= 0) return '';
+    const action = godotAim === 'companion'
+      ? { type: 'companionStrike', player: seat, target }
+      : { type: 'play', player: seat, target, cardIndex: godotAim };
+    const damage = previewMoveDamage(state, action)?.[target];
+    return button(escape(enemy.name) + (damage ? ` · ${damage.hpLoss} HP, ${damage.blocked} blocked` : ''),
+      'aim-godot-target', { data: `data-index="${target}"` });
+  }).join('');
+  return `<div class="godot-battle-tools">
+    ${button(godotControls ? 'Use Godot combat' : 'Use browser combat controls', 'toggle-godot-controls')}
+    ${godotLoadFailed ? button('Retry Godot combat', 'retry-godot') : ''}
+    ${!godotControls && !godotLoadFailed ? `<span role="status">${!godotDelivery ? 'Loading Godot combat…' :
+      `${escape(playerName(seat))} · ${escape(CRITTERS[player.critterId].name)} · ${player.hp}/${player.maxHp} HP${canTakeTurn(state, seat) ? '' : ' · Waiting'}`}</span>
+      ${partner ? `<span>${escape(playerName(1 - seat))} · ${escape(CRITTERS[partner.critterId].name)} · ${partner.hp}/${partner.maxHp} HP${partner.hp <= 0 ? ' · Knocked out' : state.endedTurns?.[1 - seat] ? ' · Turn ended' : ''}</span>` : ''}
+      ${godotAim !== null ? `<div class="godot-aim-tools" aria-label="Choose a rival">${aimChoices}${button('Cancel aim', 'cancel-godot-aim')}</div>` : ''}` : ''}
+  </div>${!godotControls && !godotLoadFailed ? rivals : ''}`;
+}
+
+if (godotMode) window.crittercardsGodot = {
+  attachView(callback) {
+    clearTimeout(godotLoadTimer);
+    godotLoadFailed = false;
+    godotDelivery = callback;
+    render();
+  },
+  input(kind, index, target) {
+    const state = ui.room ? ui.room.state : ui.run;
+    if (godotFrame.hidden || state?.phase !== 'combat') return;
+    const player = combatSeat(state, ui.room);
+    if (kind === 'draw' || kind === 'discard') {
+      battleCardsView = { seat: player, kind };
+      renderBattleCards(state);
+      if (!battleDeck.open) battleDeck.showModal();
+      return;
+    }
+    if (kind === 'cancel' && godotAim !== null) {
+      godotAim = null;
+      render();
+      return;
+    }
+    if (ui.pending || !canTakeTurn(state, player) || (ui.room && ui.room.seat !== player)) return;
+    const fighter = state.players[player];
+    const play = (cardIndex, target, drag = false) => {
+      const card = CARDS[fighter.hand[cardIndex]];
+      if (!card || !canAffordCard(card, fighter.energy) ||
+          (card.target === 'enemy' ? !state.enemies[target]?.hp : drag)) return;
+      godotAim = null;
+      startMusic(state);
+      return dispatch({ type: 'play', player, cardIndex, target });
+    };
+    if (kind === 'card') {
+      const card = CARDS[fighter.hand[index]];
+      if (!card || !canAffordCard(card, fighter.energy)) return;
+      if (card.target !== 'enemy') return play(index);
+      godotAim = godotAim === index ? null : index;
+    } else if (kind === 'drag') return play(index, target, true);
+    else if (kind === 'target' && state.enemies[index]?.hp > 0) {
+      if (Number.isInteger(godotAim)) return play(godotAim, index);
+      if (godotAim !== 'companion' || !freeMoveAnimal(state, fighter) || fighter.companionUsed) return;
+      godotAim = null;
+      return dispatch({ type: 'companionStrike', player, target: index });
+    } else if (kind === 'companion' && freeMoveAnimal(state, fighter) && !fighter.companionUsed) {
+      godotAim = godotAim === 'companion' ? null : 'companion';
+    } else if (kind === 'end') {
+      godotAim = null;
+      return dispatch({ type: 'endTurn', player });
+    } else if (kind === 'potion' && fighter.potions?.[index]) {
+      if (POTIONS[fighter.potions[index]].heal && fighter.hp >= fighter.maxHp) return;
+      return dispatch({ type: 'usePotion', player, potionIndex: index });
+    } else return;
+    render();
+  },
+};
+
 function render() {
   closeEffectHelp();
   clearAttackDrag();
@@ -961,8 +1003,16 @@ function render() {
   const focusInCollection = previous?.closest('.creature-library');
   const focus = previous?.dataset.do ? ['do', 'seat', 'id', 'index'].map((key) => previous.dataset[key]) : null;
   const state = ui.room ? ui.room.state : ui.run;
-  const motion = combatMotion(presentedBattle, state);
-  const effects = matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : freshCombatEffects(presentedBattle, state);
+  const godotBattle = godotMode && state?.phase === 'combat';
+  const primaryGodot = godotBattle && !godotControls && !godotLoadFailed;
+  if (primaryGodot) {
+    const seat = combatSeat(state, ui.room);
+    const turn = JSON.stringify([state.runId, combatTurn(state, seat), state.players[seat].hand]);
+    if (turn !== godotTurn) godotAim = null;
+    godotTurn = turn;
+  }
+  const motion = primaryGodot ? null : combatMotion(presentedBattle, state);
+  const effects = primaryGodot || matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : freshCombatEffects(presentedBattle, state);
   const actors = effects.length ? captureCombatActors(game) : null;
   if (presentedBattle !== state) lastCardPlay = undefined;
   presentedBattle = state?.phase === 'combat' ? state : undefined;
@@ -982,7 +1032,10 @@ function render() {
     runTools.innerHTML = nextToolsMarkup;
     runToolsMarkup = nextToolsMarkup;
   }
-  game.innerHTML = `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${scene}</div>`;
+  for (const child of [...game.children]) if (child !== godotFrame) child.remove();
+  game.toggleAttribute('data-godot-combat', primaryGodot);
+  game.insertAdjacentHTML('afterbegin', `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${godotBattle ? godotBattleTools(state) : ''}${scene}</div>`);
+  if (godotMode) updateGodotBattle(state, primaryGodot);
   const focusedGameField = restoreViewState(game, gameView);
   const focusedToolsField = restoreViewState(runTools, toolsView);
   if (!ui.scrollToTop) {
@@ -1010,7 +1063,7 @@ function render() {
     if (equivalent) equivalent.focus({ preventScroll: true });
     else if (state?.phase === 'reward' && previousStage?.dataset.scene !== 'reward') game.querySelector('#reward-title')?.focus({ preventScroll: true });
     else if (state?.phase === 'route' && previousStage?.dataset.scene === 'reward') game.querySelector('#area-title')?.focus({ preventScroll: true });
-    else if (state?.phase === 'combat' && (!previousBattle || hadBattleFocus)) {
+    else if (state?.phase === 'combat' && !primaryGodot && (!previousBattle || hadBattleFocus)) {
       const cardInSlot = focus?.[0] === 'play' && previousTurn === game.querySelector('.combat-screen').dataset.turn
         ? game.querySelector(`.combat-hand [data-index="${Number(focus[3])}"]:not(:disabled)`) : null;
       const nextCard = cardInSlot ?? game.querySelector('.combat-hand [data-do="play"]:not(:disabled)');
@@ -1030,6 +1083,10 @@ function render() {
 }
 
 function acceptState(state, previous) {
+  if (godotAutosave && state === ui.run && state?.players.length === 1 && state !== previous &&
+      !writeStorage(localStorage, godotSoloSaveKey, ['victory', 'defeat'].includes(state.phase) ? null : state)) {
+    ui.error = 'Could not autosave this run in this browser.';
+  }
   if (state?.encounter !== previous?.encounter || state?.phase !== previous?.phase) {
     ui.perks = [null, null];
     ui.hardPerks = [null, null];
@@ -1161,6 +1218,7 @@ function home(mode = 'local', showSetup = mode === 'online', rematch) {
     ui.pickSeat = 0;
   }
   ui.stopWatching?.();
+  godotAutosave = false;
   writeStorage(sessionStorage, roomKey, null);
   Object.assign(ui, { room: null, reconnect: null, run: null, mode, showSetup, recruits: [], newCards: [], notice: '', error: '', savedRunOrigin: null, savedRecruitSeat: null });
   const url = new URL(location.href);
@@ -1265,15 +1323,22 @@ document.addEventListener('click', async (event) => {
   if (state && game.contains(control)) startMusic(state);
   if (action === 'share-game') { openShare(); return; }
   if (action === 'invite' && ui.room) { openShare(ui.room.code); return; }
-  if (action === 'rules') { openTutorial(); return; }
-  if (action === 'mutation-index') { renderMutationIndex(); mutationIndex.showModal(); return; }
-  if (action === 'tutorial-close') { rules.close(); return; }
-  if (action === 'tutorial-back') { showTutorialStep(tutorialStep - 1); tutorialNext.focus({ preventScroll: true }); return; }
-  if (action === 'tutorial-next') {
-    if (tutorialStep === tutorialSteps.length - 1) rules.close();
-    else showTutorialStep(tutorialStep + 1);
+  if (action === 'rules') { tutorial.open(); return; }
+  if (action === 'aim-godot-target' && godotMode) return window.crittercardsGodot.input('target', index);
+  if (action === 'toggle-godot-controls' || action === 'retry-godot' || action === 'cancel-godot-aim') {
+    godotAim = null;
+    if (action === 'toggle-godot-controls') godotControls = !godotControls;
+    if (action === 'retry-godot') {
+      godotLoadFailed = false;
+      godotControls = false;
+      godotDelivery = undefined;
+      godotFrame.removeAttribute('src');
+    }
+    render();
+    game.querySelector('[data-do="toggle-godot-controls"]')?.focus({ preventScroll: true });
     return;
   }
+  if (action === 'mutation-index') { renderMutationIndex(); mutationIndex.showModal(); return; }
   ui.error = '';
   ui.notice = '';
   if (action === 'copy-recovery' && ui.room?.seat === 0) {
@@ -1308,15 +1373,17 @@ document.addEventListener('click', async (event) => {
     render();
     return;
   }
-  if (action === 'clear-save') {
-    if (!savedRunStatus(localStorage).corrupt) return;
+  if (action === 'clear-save' || action === 'clear-autosave') {
+    const autosave = action === 'clear-autosave';
+    if (!(autosave ? godotSoloSaveStatus(localStorage) : savedRunStatus(localStorage)).corrupt) return;
     ui.error = '';
-    if (!writeStorage(localStorage, saveKey, null)) ui.error = 'Could not clear the saved game in this browser.';
+    if (!writeStorage(localStorage, autosave ? godotSoloSaveKey : saveKey, null)) ui.error = 'Could not clear the saved game in this browser.';
     render();
     return;
   }
-  if (action === 'continue') {
-    const { saved } = savedRunStatus(localStorage);
+  if (action === 'continue' || action === 'continue-autosave') {
+    const autosave = action === 'continue-autosave';
+    const { saved } = autosave ? godotSoloSaveStatus(localStorage) : savedRunStatus(localStorage);
     if (!saved) {
       ui.error = 'This saved game could not be loaded.';
       render();
@@ -1326,6 +1393,7 @@ document.addEventListener('click', async (event) => {
     writeStorage(sessionStorage, roomKey, null);
     ui.room = null;
     ui.run = saved.state;
+    godotAutosave = autosave;
     ui.mode = saved.state.players.length === 1 ? 'solo' : 'local';
     ui.savedRunOrigin = typeof saved.origin === 'string' ? saved.origin : 'local';
     ui.savedRecruitSeat = saved.recruitSeat ?? null;
@@ -1378,6 +1446,7 @@ document.addEventListener('click', async (event) => {
     if (ui.room) return dispatch({ type: 'start' });
     ui.savedRunOrigin = null;
     ui.savedRecruitSeat = null;
+    godotAutosave = godotMode && ui.mode === 'solo';
     ui.run = createRun(ui.mode === 'solo' ? ui.picks.slice(0, 1) : ui.picks, Date.now(), undefined, ui.mode === 'solo' ? ui.companions.slice(0, 1) : ui.companions);
     acceptState(ui.run, null);
   }
@@ -1460,9 +1529,10 @@ game.addEventListener('error', (event) => {
 render();
 const savedRoom = readStorage(sessionStorage, roomKey, null);
 const { saved: availableSave, corrupt: corruptSave } = savedRunStatus(localStorage);
-if (!invite && !savedRoom && !readStorage(localStorage, tutorialKey, false) &&
+if (!invite && !savedRoom && !tutorial.seen() &&
+    !(godotMode && readStorage(localStorage, godotSoloSaveKey, null)) &&
     !availableSave && !corruptSave && !readStorage(localStorage, collectionKey, null)) {
-  openTutorial();
+  tutorial.open();
 }
 if (savedRoom && (!invite || invite === savedRoom.code)) {
   runRemote(async () => {

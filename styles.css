@@ -426,105 +426,6 @@ dialog::backdrop { background: #07120cca; }
 .battle-deck-cards { display: grid; gap: .65rem; margin-top: 1rem; }
 .battle-deck-card { display: grid; gap: .25rem; padding: .75rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--forest-deep); }
 .battle-deck-card span { color: var(--lime); font-size: .85rem; }
-#rules {
-  width: min(calc(100% - 1.5rem), 58rem);
-  overflow: hidden;
-}
-.tutorial {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  max-height: calc(100svh - 1.5rem);
-  gap: clamp(.65rem, 2.2svh, 1.15rem);
-  padding: clamp(.9rem, 3vw, 1.65rem);
-}
-.tutorial-top { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
-.tutorial h2 { font-size: clamp(2rem, 5vw, 2.8rem); }
-.tutorial-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; }
-.tutorial-heading h2 { margin: 0 auto 0 0; }
-.tutorial-narrator { display: inline-flex; align-items: center; gap: .48rem; text-align: left; min-height: 2.75rem; }
-.tutorial-narrator img { width: 2rem; height: 2rem; object-fit: cover; border-radius: .35rem; }
-.tutorial-narrator small { display: block; font-size: .72rem; }
-.tutorial-narration-status { flex-basis: 100%; margin: 0; }
-.tutorial-content { overflow-y: auto; overscroll-behavior: contain; }
-.tutorial-content section, .tutorial-copy { display: grid; gap: .75rem; }
-.tutorial-lesson { display: grid; gap: clamp(.85rem, 2.5vw, 1.5rem); align-items: start; }
-.tutorial-visual {
-  display: grid;
-  gap: .5rem;
-  margin: 0;
-  padding: .45rem;
-  border: 1px solid var(--line);
-  border-radius: .55rem;
-  background: var(--forest-deep);
-}
-.tutorial-visual img { display: block; width: 100%; height: auto; border-radius: .28rem; }
-.tutorial-enlarge {
-  display: grid;
-  gap: .35rem;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: .35rem;
-  background: var(--panel);
-  color: var(--paper);
-  text-align: center;
-  cursor: zoom-in;
-}
-.tutorial-enlarge span {
-  padding: .4rem;
-  font: 700 .9rem/1.3 var(--label);
-  text-decoration: underline;
-  text-underline-offset: .18em;
-}
-.tutorial-enlarge:hover span { color: var(--lime); }
-#tutorial-picture {
-  width: min(calc(100% - max(1.5rem, env(safe-area-inset-left) + env(safe-area-inset-right))), 78rem);
-  max-height: calc(100svh - max(1.5rem, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
-  padding: clamp(.65rem, 2vw, 1rem);
-}
-#tutorial-picture[open] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: .75rem;
-  overflow: hidden;
-}
-.tutorial-picture-header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.tutorial-picture-header h2 { flex: 1 1 8rem; font-size: clamp(1rem, 3vw, 1.5rem); }
-.tutorial-picture-header .button { min-height: 2.75rem; padding-inline: .65rem; }
-.tutorial-picture-scroll {
-  overflow: auto;
-  overscroll-behavior: contain;
-  border-radius: .35rem;
-  background: var(--forest-deep);
-}
-.tutorial-picture-scroll:focus-visible { outline-offset: -3px; }
-.tutorial-picture-scroll img {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: max(6rem, calc(100svh - 8rem));
-  object-fit: contain;
-  margin-inline: auto;
-}
-.tutorial-picture-scroll.is-zoomed img {
-  width: max(175%, var(--picture-width));
-  max-width: none;
-  max-height: none;
-  margin: 0;
-}
-.tutorial-visual figcaption { padding: 0 .25rem .2rem; color: var(--paper); font-size: .85rem; line-height: 1.4; }
-@media (min-width: 48rem) {
-  .tutorial-lesson { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-}
-@media (max-height: 25rem) {
-  .tutorial-top .eyebrow { display: none; }
-  .tutorial h2 { font-size: 1.5rem; }
-}
-.tutorial-content h3 { color: var(--lime); font-size: 1.4rem; }
-.tutorial-content p { line-height: 1.55; }
-.tutorial-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding-top: .4rem; border-top: 1px solid var(--line); }
-.tutorial-actions [data-do='tutorial-close'] { margin-right: auto; }
-.tutorial-actions .button { min-height: 2.75rem; }
 dialog ol { display: grid; gap: .65rem; margin: 0 0 .5rem; padding-left: 1.35rem; }
 .room-code {
   width: fit-content;
@@ -805,6 +706,55 @@ body:not([data-battle-area])::before {
 }
 .game-stage { min-height: 0; overflow: auto; padding: .85rem .25rem 1.2rem; overscroll-behavior: contain; scrollbar-width: thin; }
 .game-stage[data-scene='combat'] { overflow: hidden; padding: 0; }
+#godot-battle { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: .6rem; }
+.godot-battle-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .65rem;
+  padding: .25rem;
+}
+.godot-aim-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.godot-rival-health {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  margin: 0;
+  padding: .15rem .25rem;
+  list-style: none;
+  font-size: .82rem;
+}
+.godot-rival-health li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem .55rem;
+  align-items: center;
+  padding: .15rem .4rem;
+  border-radius: .3rem;
+  background: #362a26;
+}
+.godot-rival-health strong { white-space: nowrap; }
+.godot-health-meter { width: 3.75rem; height: .45rem; accent-color: #df866d; }
+.godot-block { display: inline-flex; gap: .2rem; align-items: center; color: #c3e6f2; }
+.godot-block::before {
+  content: '';
+  width: .65rem;
+  height: .7rem;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 90% 62%, 50% 100%, 10% 62%);
+}
+.game-stage:has(.godot-battle-tools) { display: flex; flex-direction: column; }
+.game-stage:has(.godot-battle-tools) .combat-screen { flex: 1; min-height: 0; height: auto; }
+.game-main[data-godot-combat] { grid-template-rows: min-content minmax(0, 1fr); }
+.game-main[data-godot-combat] .game-stage { overflow: visible; }
+.game-main[data-godot-combat] .combat-screen { display: block; flex: none; }
+.game-main[data-godot-combat] .fight-heading { padding-block: .15rem; }
+.game-main[data-godot-combat] .combat-screen .arena-scroll,
+.game-main[data-godot-combat] .hand-panel > :not(.hud-instructions, .combat-actions),
+.game-main[data-godot-combat] .hud-instructions > :not(.round-damage),
+.game-main[data-godot-combat] .combat-actions > :not([data-id="deck"]) { display: none; }
+.game-main[data-godot-combat] .hand-panel { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .25rem; }
+.game-main[data-godot-combat] .combat-info-panel { z-index: 14; }
 .game-main > .feedback {
   position: absolute;
   z-index: 15;
@@ -823,6 +773,9 @@ body:not([data-battle-area])::before {
 }
 .game-main:has(> .feedback:not(:empty) + .game-stage[data-scene='combat']) {
   grid-template-rows: auto minmax(0, 1fr);
+}
+.game-main[data-godot-combat]:has(> .feedback:not(:empty) + .game-stage[data-scene='combat']) {
+  grid-template-rows: min-content min-content minmax(0, 1fr);
 }
 .game-main > .feedback:not(:empty):has(+ .game-stage[data-scene='combat']) {
   position: static;
