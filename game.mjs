@@ -1111,6 +1111,45 @@ export function previewMoveDamage(state, action) {
   return results;
 }
 
+export function botAction(state, seat) {
+  const player = state.players[seat];
+  if (state.phase === 'reward' && !state.rewardPicks[seat]) {
+    const cardId = state.rewardOptions[seat].find((id) => CARDS[id].damage && CARDS[id].cost === 1);
+    return {
+      type: 'draft', player: seat, cardId: cardId ?? null,
+      perkId: levelPerkChoices(player).find((perk) => !perk.maxed)?.id,
+      hardPerkId: state.hardReward ? hardPerkOptions(state.players.length)[0].id : null,
+    };
+  }
+  if (state.phase === 'camp' && !state.campChoices[seat]) {
+    return { type: 'camp', player: seat, choice: 'heal' };
+  }
+  if (!canTakeTurn(state, seat)) return null;
+
+  const enemies = state.duel ? [duelOpponent(state, seat)] : state.enemies;
+  const target = enemies.reduce((best, enemy, index) =>
+    enemy.hp > 0 && (best === -1 || enemy.hp < enemies[best].hp) ? index : best, -1);
+  if (target === -1) return { type: 'endTurn', player: seat };
+  if (!player.companionUsed && freeMoveAnimal(state, player)) {
+    return { type: 'companionStrike', player: seat, target };
+  }
+
+  let best = null;
+  let highest = 0;
+  const threatened = player.block < (state.duel ? 6 : 4);
+  for (const [index, id] of player.hand.entries()) {
+    const card = CARDS[id];
+    if (!canAffordCard(card, player.energy)) continue;
+    const score = (card.damage ?? 0) + (card.poison ?? 0) * 2 + (card.block ?? 0) * (threatened ? 1.4 : 0.3) +
+      Math.min(player.maxHp - player.hp, card.heal ?? 0) * 2 + (card.energy ?? 0) * 2;
+    if (score > highest) {
+      highest = score;
+      best = { type: 'play', player: seat, cardIndex: index, ...(card.target === 'enemy' ? { target } : {}) };
+    }
+  }
+  return best ?? { type: 'endTurn', player: seat };
+}
+
 export function applyAction(state, action) {
   if (!action || !Number.isInteger(action.player) || !state.players[action.player]) throw new Error('Choose a valid player.');
   if (state.duel) return applyDuelAction(state, action);
