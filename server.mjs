@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGunzip, gzipSync, gunzipSync } from 'node:zlib';
 
-import { applyAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
+import { advanceDuelFlip, applyAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
 
 const roomLifetime = 6 * 60 * 60 * 1000;
 const publicWaitLifetime = 45 * 1000;
@@ -470,6 +470,12 @@ export function createGameServer() {
       }
 
       const seat = authenticate(room, request);
+      const currentState = advanceDuelFlip(room.state, now);
+      if (currentState !== room.state) {
+        room.state = currentState;
+        room.revision += 1;
+        room.updatedAt = now;
+      }
       if (operation === 'actions') {
         if (body.revision !== room.revision && !canApplyConcurrentCombatAction(room, seat, body)) {
           sendJson(response, 409, { message: 'The room changed. Review the update and try again.', snapshot: snapshot(room, seat) });
