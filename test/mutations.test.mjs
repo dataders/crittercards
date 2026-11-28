@@ -89,8 +89,24 @@ test('both co-op seats can recruit a variant again without duplicating the skin'
 
 test('Glitched portrait artwork covers exactly the existing animal roster', async () => {
   const { readdir } = await import('node:fs/promises');
-  const { CRITTER_UNLOCKS } = await import('../data.mjs');
+  const { mutationAnimals } = await import('../data.mjs');
   const assets = await readdir(new URL('../assets/glitched/', import.meta.url));
   assert.deepEqual(assets.filter((name) => name.endsWith('.webp')).sort(),
-    Object.keys(CRITTER_UNLOCKS).map((id) => id + '.webp').sort());
+    mutationAnimals.map((id) => id + '.webp').sort());
+});
+
+test('Eclipse the dragon unlocks only with all 150 roster mutations', async () => {
+  const { CRITTERS, MUTATIONS, MUTATION_REWARD_ANIMAL, hasCompleteMutationCollection,
+    mutationAnimals, parseRecruitKey, recruitKey } = await import('../data.mjs');
+  const required = mutationAnimals.flatMap((id) => Object.keys(MUTATIONS).map((kind) => recruitKey(id, kind)));
+  assert.equal(required.length, 150);
+  assert.equal(CRITTERS[MUTATION_REWARD_ANIMAL].animal, 'dragon');
+  assert.equal(mutationAnimals.includes(MUTATION_REWARD_ANIMAL), false);
+
+  const invalid = recruitKey(MUTATION_REWARD_ANIMAL, 'glitched');
+  const owned = new Set([invalid, ...required.slice(1)]);
+  assert.equal(parseRecruitKey(invalid), null);
+  assert.equal(hasCompleteMutationCollection(owned), false);
+  owned.add(required[0]);
+  assert.equal(hasCompleteMutationCollection(owned), true);
 });

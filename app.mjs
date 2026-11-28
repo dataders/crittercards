@@ -5,7 +5,7 @@ import {
   ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth, previewMoveDamage,
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
 } from './game.mjs';
-import { deckLibrary, describeCard, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE } from './data.mjs';
+import { deckLibrary, describeCard, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection } from './data.mjs';
 import { soloGoals, soloProgressKey, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -137,6 +137,14 @@ function refreshMutationCollection() {
   for (const [id, skin] of Object.entries(saved.equipped ?? {})) skinPreferences.set(id, skin);
 }
 
+function unlockMutationReward() {
+  if (collection.has(MUTATION_REWARD_ANIMAL) || !hasCompleteMutationCollection(variants)) return;
+  collection.add(MUTATION_REWARD_ANIMAL);
+  const saved = readStorage(localStorage, collectionKey, []);
+  const animals = new Set([...(Array.isArray(saved) ? saved : []), ...collection]);
+  writeStorage(localStorage, collectionKey, [...animals]);
+}
+
 function saveMutationCollection() {
   writeStorage(localStorage, mutationCollectionKey, {
     variants: [...variants], equipped: Object.fromEntries(skinPreferences),
@@ -250,6 +258,7 @@ function unlockCards(state) {
 }
 
 function recruitmentHint(id) {
+  if (id === MUTATION_REWARD_ANIMAL) return 'Collect all 150 mutations';
   const { kind, count } = CRITTER_UNLOCKS[id];
   const animal = CRITTERS[id].animal;
   if (meetsRecruitmentRequirement(id, recruitProgress)) return `Defeat a ${animal} and recruit it`;
@@ -602,11 +611,12 @@ function recruitName(key) {
 
 function renderMutationIndex() {
   refreshMutationCollection();
+  unlockMutationReward();
   equipRarest.disabled = variants.size === 0;
-  const animals = Object.keys(CRITTER_UNLOCKS);
+  const animals = mutationAnimals;
   const kinds = Object.keys(MUTATIONS);
   const odds = Object.values(MUTATIONS).map(({ name, odds }) => `${name} 1 in ${odds}`).join(', ');
-  mutationIndexSummary.textContent = `${variants.size} / ${animals.length * kinds.length} mutations collected. Recruit a mutated rival to unlock its skin for everyone in co-op. Odds per rival are ${odds}.`;
+  mutationIndexSummary.textContent = `${variants.size} / ${animals.length * kinds.length} mutations collected. Recruit a mutated rival to unlock its skin for everyone in co-op. Odds per rival are ${odds}. ${collection.has(MUTATION_REWARD_ANIMAL) ? 'Eclipse the dragon is unlocked.' : 'Collect every mutation to unlock Eclipse the dragon.'}`;
   mutationIndexAnimals.innerHTML = animals.map((id) => {
     const { name, animal } = CRITTERS[id];
     const owned = kinds.filter((kind) => variants.has(recruitKey(id, kind)));
@@ -630,7 +640,7 @@ function renderMutationIndex() {
 equipRarest.addEventListener('click', () => {
   refreshMutationCollection();
   const kinds = Object.keys(MUTATIONS).sort((a, b) => MUTATIONS[b].odds - MUTATIONS[a].odds);
-  const rarest = Object.keys(CRITTER_UNLOCKS).flatMap((id) => {
+  const rarest = mutationAnimals.flatMap((id) => {
     const skin = kinds.find((kind) => variants.has(recruitKey(id, kind)));
     return skin ? [[id, skin]] : [];
   });
@@ -1014,6 +1024,7 @@ if (godotMode) window.crittercardsGodot = {
 };
 
 function render() {
+  unlockMutationReward();
   closeEffectHelp();
   clearAttackDrag();
   const previousAim = aimedControl()?.dataset;
@@ -1305,13 +1316,13 @@ function carryOverDevUnlocks() {
     }
   });
   const unlock = document.querySelector('#dev-unlock');
-  unlock.elements.animal.innerHTML = Object.keys(CRITTER_UNLOCKS)
+  unlock.elements.animal.innerHTML = mutationAnimals
     .map((id) => `<option value="${escape(id)}">${escape(CRITTERS[id].name)} · ${escape(CRITTERS[id].animal)}</option>`).join('');
   unlock.elements.mutation.insertAdjacentHTML('beforeend', Object.entries(MUTATIONS)
     .map(([id, { name }]) => `<option value="${escape(id)}">${escape(name)}</option>`).join(''));
   document.querySelector('#dev-unlock-all').addEventListener('click', () => {
     if (!devUnlocked || ui.room || ui.reconnect) return;
-    const animals = Object.keys(CRITTER_UNLOCKS);
+    const animals = mutationAnimals;
     const kinds = Object.keys(MUTATIONS);
     if (!writeStorage(localStorage, collectionKey, [...new Set([...collection, ...animals])])) {
       devStatus.textContent = 'This browser could not save the unlocks.';
@@ -1325,7 +1336,7 @@ function carryOverDevUnlocks() {
       equipped: Object.fromEntries(skinPreferences),
     })) {
       skins.forEach((key) => variants.add(key));
-      devStatus.textContent = `All ${animals.length} animals and ${skins.length} mutations are unlocked.`;
+      devStatus.textContent = `All ${skins.length} mutations and ${animals.length + 1} animals are unlocked, including Eclipse.`;
     } else {
       devStatus.textContent = 'All animals were unlocked, but this browser could not save the mutations.';
     }
@@ -1336,7 +1347,7 @@ function carryOverDevUnlocks() {
     if (!devUnlocked || ui.room || ui.reconnect) return;
     const id = unlock.elements.animal.value;
     const mutation = unlock.elements.mutation.value;
-    if (!Object.hasOwn(CRITTER_UNLOCKS, id) || (mutation && !Object.hasOwn(MUTATIONS, mutation))) return;
+    if (!mutationAnimals.includes(id) || (mutation && !Object.hasOwn(MUTATIONS, mutation))) return;
     if (!writeStorage(localStorage, collectionKey, [...new Set([...collection, id])])) {
       devStatus.textContent = 'This browser could not save the unlock.';
       return;

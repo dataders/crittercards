@@ -5,7 +5,7 @@ import {
 import {
   ACTS, CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, HARD_PERKS, MERCHANTS, MUTATIONS, POTIONS, TRAIL,
   getEncounter, hardPerkOptions, levelPerkChoices, parseRecruitKey, potionPrice, POTION_LIMIT, LEVELS_PER_ACT,
-  meetsRecruitmentRequirement, recruitKey, trailPosition, SKIP_FIGHT_ROUTE,
+  meetsRecruitmentRequirement, mutationAnimals as mutationRoster, recruitKey, trailPosition, SKIP_FIGHT_ROUTE,
 } from './data.mjs';
 import { readStorage, writeStorage } from './storage.mjs';
 import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, recoverRoom, resumeRoom } from './transport.mjs';
@@ -121,7 +121,7 @@ function equippedSkin(id, mutations) {
 
 document.querySelector('#open-mutations').addEventListener('click', () => {
   const mutations = readMutations();
-  const animals = Object.keys(CRITTER_UNLOCKS);
+  const animals = mutationRoster;
   const kinds = Object.entries(MUTATIONS);
   const owned = new Set(mutations.variants ?? []);
   const count = animals.reduce((total, id) => total + kinds.filter(([kind]) => owned.has(recruitKey(id, kind))).length, 0);

@@ -258,6 +258,18 @@ for (const { id, name, role, maxHp, description, card, wins, clears } of WOODLAN
   CRITTER_UNLOCKS[id] = clears ? { kind: 'clears', count: clears } : { kind: 'wins', count: wins };
 }
 
+export const MUTATION_REWARD_ANIMAL = 'dragon';
+CRITTERS.dragon = {
+  id: 'dragon', name: 'Eclipse', animal: 'dragon', role: 'Seer', type: 'stone', maxHp: 70,
+  description: 'Joins the pack when every mutation has been collected.', signature: 'eclipseNightfall',
+};
+CARDS.eclipseNightfall = {
+  id: 'eclipseNightfall', name: 'Nightfall', cost: 1, type: 'attack', target: 'enemy',
+  damage: 28, pierce: true, block: 12, heal: 6,
+};
+CRITTER_UNLOCKS.dragon = { kind: 'mutation-collection' };
+export const mutationAnimals = Object.keys(CRITTER_UNLOCKS).filter((id) => id !== MUTATION_REWARD_ANIMAL);
+
 export const MUTATIONS = {
   gold: { name: 'Gold', odds: 30 },
   diamond: { name: 'Diamond', odds: 50 },
@@ -265,6 +277,9 @@ export const MUTATIONS = {
   shiny: { name: 'Shiny', odds: 200 },
   glitched: { name: 'Glitched', odds: 500 },
 };
+export function hasCompleteMutationCollection(variants) {
+  return mutationAnimals.every((id) => Object.keys(MUTATIONS).every((kind) => variants.has(recruitKey(id, kind))));
+}
 export const MUTATION_SLOTS = 3000;
 
 export function mutationForSlot(slot) {
@@ -284,7 +299,7 @@ export function parseRecruitKey(value) {
   if (typeof value !== 'string') return null;
   const [id, mutation = null, extra] = value.split(':');
   if (extra !== undefined || !Object.hasOwn(CRITTER_UNLOCKS, id)) return null;
-  if (mutation !== null && !Object.hasOwn(MUTATIONS, mutation)) return null;
+  if (mutation !== null && (id === MUTATION_REWARD_ANIMAL || !Object.hasOwn(MUTATIONS, mutation))) return null;
   return { id, mutation };
 }
 
@@ -402,6 +417,7 @@ export const COMPANION_ABILITIES = {
   stag: { name: 'Antler Shelter', damage: 2, allyBlock: 2, allyHeal: 1 },
   bear: { name: 'Heavy Paw', damage: 5, allyBlock: 1 },
   wolverine: { name: 'Fierce Nip', damage: 3, woundedBonus: 2, heal: 1 },
+  dragon: { name: 'Moonshatter', damage: 12, pierce: true, block: 6, allyBlock: 6 },
 };
 
 export function getCompanionDescription(animalId, attackBonus = 0, options) {
