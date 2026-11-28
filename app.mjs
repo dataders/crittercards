@@ -371,6 +371,7 @@ function lobby() {
     }).join('')}
     ${!room ? button('Find a public match', 'public-match', { disabled: ui.pending }) : ''}
     ${!room && godotMode ? button('1v1 a friend', 'create-duel', { disabled: ui.pending }) : ''}
+    ${!room && godotMode ? button('Find a 1v1 opponent', 'public-duel', { disabled: ui.pending }) : ''}
   </div>`;
   if (!showingSetup) return titleScreen({
     savedGame: [
@@ -411,11 +412,11 @@ function lobby() {
       ${room ? `
         <div class="form-row">
           <span>${room.duel ? '1v1 room' : 'Room'} <strong class="room-code">${escape(room.code)}</strong></span>
-          ${button('Share invite', 'invite')}
+          ${room.duel && room.publicMatch ? '' : button('Share invite', 'invite')}
           ${waitingForPublicMatch(room) ? button('Leave queue', 'leave-queue', { disabled: ui.pending }) : ''}
           <span class="muted">${room.publicMatch ? 'Public match · ' : ''}${room.joined[1] ? 'Both players joined' : 'Waiting for Player 2'} · You are ${playerName(room.seat)}</span>
         </div>${recoveryControls(room)}` : ''}
-      ${room?.duel ? '<p>Share the invite with a friend, then each choose a fighter. Take turns playing cards until one fighter is knocked out.</p>' : ''}
+      ${room?.duel ? `<p>${room.publicMatch ? (room.joined[1] ? 'Opponent found. Choose your fighter.' : 'Waiting for another player in the 1v1 queue.') : 'Share the invite with a friend, then each choose a fighter.'} The fighter who goes second starts each round with 10 Block.</p>` : ''}
       ${ui.mode !== 'online' || room ? `
         ${room || ui.mode === 'solo' ? '' : `<div class="seat-picker" aria-label="Choose whose character to edit">${[0, 1].map((seat) => button(
           `${playerName(seat)} · ${escape(CRITTERS[picks[seat]]?.name ?? 'Choose character')}`, 'seat', { data: `data-seat="${seat}" aria-pressed="${ui.pickSeat === seat}"` }
@@ -1627,9 +1628,9 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'online') Object.assign(ui, { mode: 'online', showSetup: true, scrollToTop: true });
-  if (action === 'public-match' && !ui.room) {
+  if ((action === 'public-match' || action === 'public-duel') && !ui.room) {
     Object.assign(ui, { mode: 'online', showSetup: true, scrollToTop: true });
-    return runRemote(async () => attachRoom(await findPublicMatch()));
+    return runRemote(async () => attachRoom(await findPublicMatch({ duel: action === 'public-duel' })));
   }
   if (action === 'seat') ui.pickSeat = seat;
   if (action === 'filter') ui.filter = id;

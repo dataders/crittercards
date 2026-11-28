@@ -428,13 +428,14 @@ export function createGameServer() {
       }
       if (request.method === 'POST' && (pathname === '/api/rooms' || publicMatch)) {
         const { critterId = null, duel = false } = await readJson(request);
-        if (typeof duel !== 'boolean' || (duel && publicMatch)) throw new RequestError(400, 'Duels use private rooms.');
+        if (typeof duel !== 'boolean') throw new RequestError(400, 'Choose a valid match mode.');
         if (critterId !== null) validateCritter(critterId);
 
         const now = Date.now();
         pruneExpiredRooms(rooms, now);
         if (publicMatch) {
-          const waitingRoom = [...rooms.values()].find(isWaitingForPublicMatch);
+          const waitingRoom = [...rooms.values()].find((room) =>
+            isWaitingForPublicMatch(room) && (room.duel === true) === duel);
           if (waitingRoom) {
             sendJson(response, 200, joinRoom(waitingRoom, critterId, now));
             return;
