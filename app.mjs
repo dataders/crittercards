@@ -6,7 +6,7 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { deckLibrary, describeCard, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection } from './data.mjs';
+import { deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection } from './data.mjs';
 import { dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -756,7 +756,7 @@ function trailMap(state) {
               elite ? 'Each player gains one level and 3 max HP, chooses a perk, and can draft or skip a card.' :
                 'Each player can draft one card or skip.',
             route.hardReward ? `Extra run-long perk: ${hardPerkOptions(state.players.length).map((perk) => perk.name).join(', ')}.` : '',
-            bossLevel && level < TRAIL.length - 1 ? 'The party recovers to full health before the next act.' : '',
+            !state.daily && bossLevel && level < TRAIL.length - 1 ? 'The party recovers to full health before the next act.' : '',
           ].filter(Boolean).join(' ');
           const helpId = `route-rules-${route.id}`;
           const routeClass = featured ? 'route-trial' : elite ? 'route-hard' : 'route-standard';
@@ -1049,7 +1049,7 @@ function rewards(state) {
     <section class="battle-head"><div><p class="eyebrow">${mystery ? '? Mystery' : bossLevel ? `Act ${actIndex + 1} cleared` : levelUp ? 'Elite defeated' : 'Trainer defeated'}</p><h1 id="reward-title" tabindex="-1">${mystery ? escape(mysteryName) : levelUp ? (solo ? 'Level up' : 'Level up your familiars') : 'Card reward'}</h1></div>${purse(state)}</section>
     ${mystery?.kind === 'mutation' ? '<p class="status-line">The animal joins your collection with its skin.</p>' : ''}
     ${mystery && bossLevel ? '<p class="status-line">The boss fight starts after everyone confirms.</p>' : ''}
-    ${!mystery && bossLevel && ACTS[actIndex + 1] ? `<p class="status-line">The pack recovers to full health before entering ${escape(ACTS[actIndex + 1].name)}.</p>` : ''}
+    ${!state.daily && !mystery && bossLevel && ACTS[actIndex + 1] ? `<p class="status-line">The pack recovers to full health before entering ${escape(ACTS[actIndex + 1].name)}.</p>` : ''}
     ${state.potionFinds?.length ? `<p class="status-line">${mystery ? 'Potion found' : 'Potion drops'} · ${state.potionFinds.map(({id, seat}) => solo ? escape(POTIONS[id].name) : `${escape(CRITTERS[state.players[seat].critterId].name)} found ${escape(POTIONS[id].name)}`).join(' · ')}</p>` : ''}
     ${trialReward ? `<p class="status-line">Trial cleared. Each player can draft ${escape(CARDS[trialReward].name)} as their card reward.</p>` : ''}
     ${!solo ? recruitment() + cardReveal(ui.newCards) : ''}
@@ -1143,7 +1143,7 @@ function refreshDuelClock() {
 
 function dailySummary(state) {
   const cleared = dailyLevelsCleared(state);
-  return `Crittercards Daily · ${state.daily} UTC · ${CRITTERS[state.players[0].critterId].name} · ${cleared}/${TRAIL.length} levels cleared`;
+  return `Crittercards Daily · ${state.daily} UTC · ${CRITTERS[state.players[0].critterId].name} · ${cleared}/${DAILY_LEVELS} levels cleared`;
 }
 
 function recordDailyBest(state) {
@@ -1155,8 +1155,8 @@ function recordDailyBest(state) {
 function dailyPersonalBest(state) {
   const best = updateDailyBest(readStorage(localStorage, dailyBestKey, null), state);
   return `<section class="daily-personal-best" aria-label="Daily Challenge progress">
-    <div><span>Today’s run</span><strong>${dailyLevelsCleared(state)} / ${TRAIL.length} levels cleared</strong></div>
-    <div><span>Personal best</span><strong>${best ? `${best.levels} / ${TRAIL.length} levels cleared` : 'No score yet'}</strong>
+    <div><span>Today’s run</span><strong>${dailyLevelsCleared(state)} / ${DAILY_LEVELS} levels cleared</strong></div>
+    <div><span>Personal best</span><strong>${best ? `${best.levels} / ${DAILY_LEVELS} levels cleared` : 'No score yet'}</strong>
       ${best ? `<small>${escape(best.date)} UTC</small>` : ''}</div>
   </section>`;
 }
@@ -2354,6 +2354,7 @@ document.addEventListener('click', async (event) => {
     ui.mode = 'solo';
     if (action === 'daily' && saved?.daily === date) ui.run = saved;
     else ui.run = { ...createDailyRun(date), dailyActions: [] };
+    if (ui.run.encounter >= DAILY_LEVELS) ui.run = { ...ui.run, encounter: DAILY_LEVELS - 1, phase: 'victory' };
     acceptState(ui.run, null);
     startMusic(ui.run);
     render();

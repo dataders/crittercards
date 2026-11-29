@@ -1,7 +1,7 @@
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, matchup, FRAIL_BLOCK_LOSS, POTIONS, POTION_LIMIT, potionPrice, BUILD_PATHS, isEliteRoute, CAMP_HEAL_PERCENT,
   MUTATIONS, MUTATION_SLOTS, mutationForSlot, recruitKey, MYSTERY_CARDS,
-  COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition,
+  COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition, DAILY_LEVELS,
   FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, SKIP_FIGHT_ROUTE,
   rivalHealth, briarHealer, BASE_CARDS, BASIC_CARDS, ENERGY_CARDS, STARTER_DECK, STARTING_DECK_SIZE, MIN_STARTING_ONE_COST, MAX_STARTING_COPIES,
   MIN_RUN_DECK_SIZE, CARD_UNLOCKS, MARK_DAMAGE, describeCard, deckLibrary, startingLibraryFor,
@@ -345,12 +345,12 @@ export function replayDailyResult(date, actions) {
   if (!Array.isArray(actions) || actions.length > 3000) throw new Error('Invalid daily replay length.');
   let state = createDailyRun(date);
   for (const action of actions) {
-    if (!action || !dailyActionTypes.has(action.type) || ['victory', 'defeat'].includes(state.phase)) {
+    if (!action || !dailyActionTypes.has(action.type) || state.phase === 'defeat') {
       throw new Error('Invalid daily replay action.');
     }
     state = applyAction(state, { ...action, player: 0 });
+    if (state.phase === 'victory') return DAILY_LEVELS;
   }
-  if (state.phase === 'victory') return TRAIL.length;
   if (state.phase === 'defeat') return state.encounter;
   throw new Error('Finish the daily challenge before posting a score.');
 }
@@ -1015,9 +1015,9 @@ function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang',
         return;
       }
     }
-    if (state.encounter === TRAIL.length - 1) {
+    if (state.encounter === (state.daily ? DAILY_LEVELS : TRAIL.length) - 1) {
       state.phase = 'victory';
-      log(state, 'The pack has broken the Hollow Crown.');
+      log(state, state.daily ? 'Daily challenge cleared.' : 'The pack has broken the Hollow Crown.');
       return;
     }
     if (trailPosition(state.encounter).bossLevel) {
@@ -1088,6 +1088,7 @@ export function canSkipFight(state) {
 
 function chooseRoute(state, { player, routeId }) {
   if (state.daily && routeId !== 'steady') throw new Error('The daily challenge uses the same fixed trail for everyone.');
+  if (state.daily && state.encounter >= DAILY_LEVELS) throw new Error('The daily challenge is complete.');
   if (routeId === SKIP_FIGHT_ROUTE) {
     if (player !== 0) throw new Error('Player 1 chooses the route.');
     if (!canSkipFight(state)) throw new Error('Visit a merchant or finish resting at camp before continuing without a fight.');

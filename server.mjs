@@ -9,6 +9,8 @@ import { createGunzip, gzipSync, gunzipSync } from 'node:zlib';
 
 import { advanceDuelFlip, applyAction, botAction, createDuel, createRun, duelOpponent, replayDailyResult, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
 
+import { DAILY_LEVELS } from './data.mjs';
+
 const roomLifetime = 6 * 60 * 60 * 1000;
 const publicWaitLifetime = 45 * 1000;
 const reconnectGrace = 20000;
@@ -490,9 +492,11 @@ function loadDailyBoard(file) {
   if (file) {
     try {
       const { day, entries, allTime } = JSON.parse(readFileSync(file, 'utf8'));
+      const capScores = (scores) => scores.map(([member, entry]) =>
+        [member, { ...entry, levels: Math.min(entry.levels, DAILY_LEVELS) }]);
       return {
-        day, entries: new Map(entries), file,
-        allTime: new Map(allTime ?? entries.map(([member, entry]) => [member, { ...entry, date: day }])),
+        day, entries: new Map(capScores(entries)), file,
+        allTime: new Map(capScores(allTime ?? entries.map(([member, entry]) => [member, { ...entry, date: day }]))),
       };
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;

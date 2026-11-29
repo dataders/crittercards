@@ -33,6 +33,15 @@ var skin_materials := {}
 var compact_layout := false
 var touch_cards := Control.new()
 var touch_entries: Array = []
+var inspect_timer := Timer.new()
+var card_preview := ColorRect.new()
+var preview_panel := PanelContainer.new()
+var preview_title := Label.new()
+var preview_text := Label.new()
+var preview_close := Button.new()
+var held_card := -1
+var hold_start := Vector2.ZERO
+var hold_cancelled := false
 
 
 func _ready() -> void:
@@ -70,6 +79,7 @@ func _ready() -> void:
 	add_child(potion_row)
 	add_child(touch_cards)
 	touch_cards.hide()
+	_setup_card_preview()
 	player_vitals = _vitals(true)
 	add_child(player_vitals)
 	resized.connect(_layout)
@@ -125,6 +135,8 @@ func _set_compact_layout(enabled: bool) -> void:
 	if compact_layout == enabled:
 		return
 	compact_layout = enabled
+	_cancel_card_hold()
+	card_preview.hide()
 	touch_cards.visible = enabled
 	for zone in [hand, draw_pile, discard]:
 		zone.visible = not enabled
@@ -203,11 +215,99 @@ func _fit_touch_cards() -> void:
 		card.size = Vector2(tile_width, tile_height)
 
 
+func _setup_card_preview() -> void:
+	inspect_timer.one_shot = true
+	inspect_timer.wait_time = 0.45
+	inspect_timer.timeout.connect(_show_card_preview)
+	add_child(inspect_timer)
+	card_preview.color = Color(0.02, 0.06, 0.04, 0.82)
+	card_preview.mouse_filter = Control.MOUSE_FILTER_STOP
+	card_preview.z_index = 60
+	add_child(card_preview)
+	card_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card_preview.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color("#192d22")
+	background.border_color = Color("#a1b49f")
+	background.set_border_width_all(2)
+	background.set_corner_radius_all(12)
+	background.content_margin_left = 24
+	background.content_margin_right = 24
+	background.content_margin_top = 20
+	background.content_margin_bottom = 20
+	preview_panel.add_theme_stylebox_override("panel", background)
+	center.add_child(preview_panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 16)
+	preview_panel.add_child(content)
+	for label in [preview_title, preview_text]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		content.add_child(label)
+	preview_title.add_theme_font_size_override("font_size", 31)
+	preview_text.add_theme_font_size_override("font_size", 25)
+	preview_close.text = "Close"
+	preview_close.custom_minimum_size.y = 88
+	preview_close.add_theme_font_size_override("font_size", 24)
+	preview_close.pressed.connect(card_preview.hide)
+	content.add_child(preview_close)
+	card_preview.hide()
+
+
+func _show_card_preview() -> void:
+	if held_card < 0 or held_card >= touch_entries.size() or hold_cancelled:
+		return
+	var card: Dictionary = touch_entries[held_card]
+	preview_title.text = "%s · %s Energy" % [card.name, card.cost]
+	preview_text.text = card.text
+	preview_panel.custom_minimum_size.x = minf(560.0, size.x - 48.0)
+	card_preview.show()
+	preview_close.grab_focus()
+
+
+func _cancel_card_hold() -> void:
+	inspect_timer.stop()
+	held_card = -1
+	hold_cancelled = false
+
+
+func _input(event: InputEvent) -> void:
+	if not compact_layout or not has_combat:
+		return
+	if event is InputEventMouseMotion and held_card >= 0 and not card_preview.visible:
+		if event.position.distance_to(hold_start) > 20.0:
+			hold_cancelled = true
+			inspect_timer.stop()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if not event.pressed and held_card >= 0:
+			var index := held_card
+			var tap := not hold_cancelled and not card_preview.visible and index < touch_entries.size()
+			_cancel_card_hold()
+			get_viewport().set_input_as_handled()
+			if tap and touch_cards.get_child(index).get_global_rect().has_point(event.position) and touch_entries[index].enabled:
+				_input_action("card", index)
+		elif event.pressed and not card_preview.visible:
+			for index in touch_entries.size():
+				if not touch_cards.get_child(index).get_global_rect().has_point(event.position):
+					continue
+				held_card = index
+				hold_start = event.position
+				hold_cancelled = false
+				inspect_timer.start()
+				get_viewport().set_input_as_handled()
+				break
+
+
 func _receive(args: Array) -> void:
 	var model: Variant = JSON.parse_string(args[0])
 	if not model is Dictionary:
 		return
 	if not model.active:
+		_cancel_card_hold()
+		card_preview.hide()
 		if has_combat:
 			for zone in [hand, draw_pile, discard]:
 				zone.clear_cards()
@@ -240,6 +340,9 @@ func _receive(args: Array) -> void:
 		potion.disabled = not model.enabled
 
 	if compact_layout:
+		if held_card >= 0 and (held_card >= model.hand.size() or touch_entries[held_card].id != model.hand[held_card].id):
+			hold_cancelled = true
+			inspect_timer.stop()
 		_render_touch_hand(model.hand)
 		_layout_touch()
 		buttons.draw_pile.text = "Draw %s" % int(model.draw)
@@ -511,11 +614,14 @@ func _end_turn() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if is_targeting and event.is_action_pressed("ui_cancel"):
+	if card_preview.visible and event.is_action_pressed("ui_cancel"):
+		card_preview.hide()
+		get_viewport().set_input_as_handled()
+	elif is_targeting and event.is_action_pressed("ui_cancel"):
 		_input_action("cancel")
 		get_viewport().set_input_as_handled()
 
 
 func _input_action(kind: String, index: int = -1, target: int = -1) -> void:
-	if bridge != null:
+	if bridge != null and not card_preview.visible:
 		bridge.input(kind, index, target)

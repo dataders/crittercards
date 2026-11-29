@@ -175,6 +175,7 @@ export function trailLocation(encounter) {
 
 export function progress(state) {
   const { actIndex, level } = trailPosition(state.encounter);
+  if (state.daily) return `<p class="progress-track" aria-label="Daily challenge progress">Level ${level} / ${LEVELS_PER_ACT}</p>`;
   return `<ol class="progress-track" aria-label="Campaign progress">${ACTS.map((_, index) =>
     `<li class="${index < actIndex ? 'is-complete' : ''}" ${index === actIndex ? 'aria-current="step"' : ''}>Act ${index + 1}${index < actIndex ? ' · Cleared' : index === actIndex ? ` · ${level}/${LEVELS_PER_ACT}` : ''}</li>`).join('')}</ol>`;
 }
