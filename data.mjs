@@ -521,6 +521,18 @@ export function levelPerkChoices(player) {
   }));
 }
 
+export const BOSS_PERKS = {
+  venomBloom: { id: 'venomBloom', name: 'Venom Bloom', description: 'When you defeat a rival, spread half its Poison (rounded down) to the first surviving rival.' },
+  secondWind: { id: 'secondWind', name: 'Second Wind', description: 'The first time your free move defeats a rival each fight, draw a card.' },
+  emberGuard: { id: 'emberGuard', name: 'Ember Guard', description: 'The first card you play that grants you Block each fight banks 1 energy for your next turn.' },
+};
+
+export function bossPerkOptions(state, player) {
+  if (state.phase !== 'reward' || state.daily || state.duel || state.mysteryReward || !trailPosition(state.encounter).bossLevel ||
+      state.encounter === TRAIL.length - 1) return [];
+  return Object.values(BOSS_PERKS).filter(({ id }) => !player.bossPerks?.includes(id));
+}
+
 export const HARD_PERKS = {
   bondWard: { id: 'bondWard', name: 'Bond Ward', block: 5, coOp: true,
     description: 'The first Bond Strike each fight grants both familiars 5 Block per player who chose Bond Ward.' },
@@ -716,7 +728,7 @@ function woodlandEnemy(animal, level, slot, perilous, tactics) {
 const HARD_LEVELS = new Set([2, 5, 9, 13, 17, 19]);
 
 export const LEVELS_PER_ACT = 20;
-export const DAILY_LEVELS = LEVELS_PER_ACT;
+export const DAILY_LEVELS = 5;
 export const CAMPAIGN_LEVELS_PER_ACT = 10;
 
 // Retain encounter IDs for old saves, room recovery, and Daily Challenge replays.

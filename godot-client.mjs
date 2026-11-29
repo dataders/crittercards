@@ -4,12 +4,12 @@ import {
 } from './game.mjs';
 import {
   ACTS, CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, HARD_PERKS, MERCHANTS, MUTATIONS, POTIONS, TRAIL,
-  getEncounter, hardPerkOptions, levelPerkChoices, parseRecruitKey, potionPrice, POTION_LIMIT, LEVELS_PER_ACT,
+  bossPerkOptions, getEncounter, hardPerkOptions, levelPerkChoices, parseRecruitKey, potionPrice, POTION_LIMIT, LEVELS_PER_ACT,
   meetsRecruitmentRequirement, mutationAnimals as mutationRoster, recruitKey, trailPosition, SKIP_FIGHT_ROUTE, campaignPosition, campaignBattleTitle, hasMysteryRoute, routesForCampaignLevel,
 } from './data.mjs';
 import { readStorage, writeStorage } from './storage.mjs';
 import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, recoverRoom, resumeRoom } from './transport.mjs';
-import { art, battleCardViews, escape, intentBadgeAmount, intentLabel, regularLevelProgress, titleScreen } from './views.mjs';
+import { art, battleCardViews, escape, intentBadgeAmount, intentLabel, regularLevelProgress, routeRecruits, titleScreen } from './views.mjs';
 import { createTutorial } from './tutorial.mjs';
 import { createAudioController } from './audio.mjs';
 
@@ -334,11 +334,18 @@ function render() {
     } else if (phase === 'route') {
       const { actIndex, level, bossLevel } = campaignPosition(next.encounter, next.shortCampaign);
       const routes = routesForCampaignLevel(next.encounter, next.shortCampaign).filter(({ id }) => id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(next.encounter)));
+      const owned = new Set(readStorage(localStorage, collectionKey, []));
+      const progress = readStorage(localStorage, progressKey, {});
       controls.innerHTML = `<h1>${escape(ACTS[actIndex].name)} · Level ${level}</h1>
         <p>${regularLevelProgress(next)}</p>
         <p>${bossLevel ? 'A Mystery reward comes before the required boss fight.' : 'A Mystery reward skips this fight.'}</p>
-        <div class="choices">${routes.map((route) => button(route.id === 'mystery' ? '? Mystery · 50% reward' :
-          `${route.name} · ${route.difficulty}`, 'route', route.id, seat() !== 0)).join('')}
+        <div class="choices">${routes.map((route) => {
+          const recruits = routeRecruits(next, route, owned, progress);
+          return `<div>${button(route.id === 'mystery' ? '? Mystery · 50% reward' :
+            `${route.name} · ${route.difficulty}`, 'route', route.id, seat() !== 0)}
+            ${recruits.length ? `<ul>${recruits.map(({ name, ability, description, requirement }) =>
+              `<li>${escape(`${requirement ? 'Locked' : 'Recruit'} · ${name} · ${ability}. ${description} ${requirement}`)}</li>`).join('')}</ul>` : ''}</div>`;
+        }).join('')}
         ${CAMPS.includes(next.encounter) && !(next.visitedCamps ?? []).includes(next.encounter) ? button('Visit camp', 'route', 'camp', seat() !== 0) : ''}
         ${canSkipFight(next) ? button('Continue without fighting', 'route', SKIP_FIGHT_ROUTE, seat() !== 0) : ''}
         ${MERCHANTS[next.encounter] && !next.visitedShops.includes(next.encounter) ? button('Visit merchant', 'route', 'merchant', seat() !== 0) : ''}</div>`;
@@ -419,6 +426,7 @@ function renderReward(next) {
       ${field('Card', 'cardId', offers.length ? [['', 'Skip card'], ...offers.map((id) => [id, CARDS[id].name])] : [])}
       ${field('Level perk', 'perkId', grantsLevelUp(next) ? levelPerkChoices(player).filter(({maxed}) => !maxed).map(({id, name}) => [id, name]) : [])}
       ${field('Hard route perk', 'hardPerkId', next.hardReward ? hardPerkOptions(next.players.length).map(({id}) => [id, HARD_PERKS[id].name]) : [])}
+      ${field('Act boss perk', 'bossPerkId', bossPerkOptions(next, player).map(({ id, name, description }) => [id, `${name} · ${description}`]))}
       ${field('Recruit', 'recruit', recruits.length ? [['', 'Skip recruitment'], ...recruits.map((id) => [id, mutationName(id)])] : [])}
       <button>${offers.length ? 'Confirm reward' : 'Continue'}</button>
     </form>`;
@@ -630,7 +638,7 @@ controls.addEventListener('submit', (event) => {
   });
   const recruit = parseRecruitKey(values.get('recruit'));
   return act({ type: 'draft', cardId: values.get('cardId') || null,
-    perkId: values.get('perkId') || undefined, hardPerkId: values.get('hardPerkId') || null,
+    perkId: values.get('perkId') || undefined, hardPerkId: values.get('hardPerkId') || null, bossPerkId: values.get('bossPerkId') || null,
     recruitId: recruit?.id ?? null, recruitMutation: recruit?.mutation ?? null });
 });
 

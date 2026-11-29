@@ -3,12 +3,12 @@ import {
   freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveOutcome, previewRoundDamage, regularWinsUntilLevelUp,
 } from './game.mjs';
 import {
-  ACTS, briarHealer, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
+  ACTS, bossPerkOptions, DAILY_LEVELS, briarHealer, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
   COMPANION_ABILITIES, CRITTERS, getCompanionDescription, getEncounter, hardPerkOptions, hasMysteryRoute,
   isEliteRoute, levelPerkChoices, matchup, MERCHANTS, MUTATIONS, parseRecruitKey, potionPrice, POTIONS,
-  POTION_LIMIT, rivalHealth, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition, TYPES,
+  POTION_LIMIT, rivalHealth, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition, TRAIL, TYPES,
 } from './data.mjs';
-import { intentBadgeAmount, intentLabel } from './views.mjs';
+import { intentBadgeAmount, intentLabel, routeRecruits } from './views.mjs';
 
 const signatureCards = new Set(Object.values(CRITTERS).map(({ signature }) => signature));
 const name = (id) => CRITTERS[id]?.name ?? '';
@@ -102,11 +102,11 @@ function routeRivals(state, route) {
   });
 }
 
-function routeGroups(state, seat) {
+function routeGroups(state, seat, { owned, progress }) {
   const { bossLevel } = trailPosition(state.encounter);
   const disabled = seat !== 0;
   const routes = routesForCampaignLevel(state.encounter, Boolean(state.shortCampaign))
-    .filter(({ id }) => id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(state.encounter)))
+    .filter(({ id }) => (!state.daily || id === 'steady') && id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(state.encounter)))
     .map((route) => {
       if (route.id === 'mystery') {
         const outcome = bossLevel ? 'A reward comes before the required boss fight.' : 'A reward skips this level’s fight.';
@@ -120,15 +120,18 @@ function routeGroups(state, seat) {
       const reward = route.trialReward ? `Featured card · ${CARDS[route.trialReward].name}` :
         elite ? 'Level up, perk and card draft' : 'Card draft';
       const kind = route.trialReward ? 'Trial' : elite ? 'Elite' : 'Normal';
-      return choice(`route:${route.id}`, routeName, route.subtitle ?? '', {
+      const recruits = routeRecruits(state, route, owned, progress).map(({ name, ability, description, requirement }) =>
+        `${requirement ? 'Locked' : 'Recruit'} · ${name} · ${ability}. ${description}${requirement ? ' ' + requirement + '.' : ''}`);
+      if (bossLevel && state.encounter < TRAIL.length - 1) recruits.push('Choose an act boss perk and recover to full health before the next act.');
+      return choice(`route:${route.id}`, routeName, [route.subtitle, ...recruits].filter(Boolean).join('\n'), {
         disabled, route: { kind, gold, reward, rivals: routeRivals(state, route) },
       });
     });
   const stops = [];
-  if (CAMPS.includes(state.encounter) && !(state.visitedCamps ?? []).includes(state.encounter)) {
+  if (!state.daily && CAMPS.includes(state.encounter) && !(state.visitedCamps ?? []).includes(state.encounter)) {
     stops.push(choice('route:camp', 'Campfire', 'Rest, upgrade a card or remove a card. Then return here.', { disabled }));
   }
-  if (MERCHANTS[state.encounter] && !state.visitedShops.includes(state.encounter)) {
+  if (!state.daily && MERCHANTS[state.encounter] && !state.visitedShops.includes(state.encounter)) {
     stops.push(choice('route:merchant', 'Merchant', 'Buy cards or potions, or remove a card. Then return here.', { disabled }));
   }
   const groups = [group(routes.some(({ id }) => id === 'route:mystery') ? 'Fights and Mystery' : 'Fights', routes)];
@@ -206,6 +209,10 @@ function rewardChoices(state, seat, recruits, selections) {
   if (state.hardReward) fields.push(field('hardPerkId', 'Hard route perk',
     [choice('', 'Choose a Hard route perk'), ...hardPerkOptions(state.players.length).map(({ id, name, description }) => choice(id, name, description))],
     { value: selections.hardPerkId ?? '' }));
+  const bossPerks = bossPerkOptions(state, player);
+  if (bossPerks.length) fields.push(field('bossPerkId', 'Act boss perk',
+    [choice('', 'Choose an act boss perk'), ...bossPerks.map(({ id, name, description }) => choice(id, name, description))],
+    { value: selections.bossPerkId ?? '' }));
   if (recruits.length) fields.push(field('recruit', 'Recruit an animal', [choice('', 'Skip recruitment'), ...recruits.map((key) => {
     const { id, mutation } = parseRecruitKey(key);
     const animal = CRITTERS[id];
@@ -314,7 +321,7 @@ export function buildCombatUI(state, { seat = 0, pending = false, selection = nu
 }
 
 export function buildRunUI(state, {
-  seat = 0, pending = false, status = '', recruits = [], selections = {}, recoveryCode = '', recoveryOpen = false, sharedScreen = false,
+  seat = 0, pending = false, status = '', recruits = [], recruitment = { owned: new Set(), progress: {} }, selections = {}, recoveryCode = '', recoveryOpen = false, sharedScreen = false,
 } = {}) {
   if (!state) return null;
   const screen = state.phase;
@@ -326,11 +333,11 @@ export function buildRunUI(state, {
   };
   if (screen === 'route') {
     const { actIndex, level } = campaignPosition(state.encounter, state.shortCampaign);
-    model.title = `${ACTS[actIndex].name} · Level ${level}`;
+    model.title = state.daily ? `Daily Challenge · Fight ${state.encounter + 1} of ${DAILY_LEVELS}` : `${ACTS[actIndex].name} · Level ${level}`;
     const wins = regularWinsUntilLevelUp(state);
     const progress = wins === null ? 'Elite fights earn level-up XP.' : `${wins} regular ${wins === 1 ? 'win' : 'wins'} to level up.`;
     model.subtitle = `${seat === 0 ? 'Choose one option.' : 'Player 1 chooses the next route.'} ${progress}`;
-    model.groups = routeGroups(state, seat);
+    model.groups = routeGroups(state, seat, recruitment);
   } else if (screen === 'camp' || screen === 'shop') {
     const sharedShop = screen === 'shop' && sharedScreen && state.players.length === 2;
     model.title = screen === 'shop' ? MERCHANTS[state.encounter].name : 'Campfire';
