@@ -12,11 +12,16 @@ import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
 import { advanceSoloRewardSave, backupLimit, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
-import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, progress, purse, titleScreen, trailLocation } from './views.mjs';
+import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
 
 const game = document.querySelector('#game');
+const potionAlert = document.createElement('div');
+potionAlert.className = 'potion-alert';
+potionAlert.setAttribute('role', 'status');
+document.body.append(potionAlert);
+let potionAlertTimer;
 const godotMode = location.pathname !== '/classic';
 const versionLink = document.querySelector('#game-version-link');
 versionLink.href = godotMode ? '/classic' : '/';
@@ -1708,6 +1713,12 @@ function render() {
 }
 
 function acceptState(state, previous) {
+  const acquisitions = potionAcquisitions(state, previous);
+  if (acquisitions.length) {
+    potionAlert.textContent = acquisitions.join(' ');
+    clearTimeout(potionAlertTimer);
+    potionAlertTimer = setTimeout(() => { potionAlert.textContent = ''; }, 6500);
+  }
   if (state?.practiceBot) state.enemies = [duelOpponent(state, 0)];
   if (state?.phase === 'combat' && !ui.room &&
       (previous?.phase !== 'combat' || state.runId !== previous.runId || state.encounter !== previous.encounter)) {

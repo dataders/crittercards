@@ -8,6 +8,19 @@ export const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) 
 export const button = (label, action, { style = 'secondary', disabled = false, data = '' } = {}) =>
   `<button type="button" class="button button-${style}" data-do="${action}" ${data} ${disabled ? 'disabled' : ''}>${label}</button>`;
 
+export function potionAcquisitions(state, previous) {
+  if (!previous || !state || state.runId !== previous.runId || state.duel) return [];
+  return state.players.flatMap((player, seat) => {
+    const before = [...(previous.players[seat]?.potions ?? [])];
+    return (player.potions ?? []).flatMap((id) => {
+      const index = before.indexOf(id);
+      if (index < 0 && POTIONS[id]) return [`${CRITTERS[player.critterId].name} got a potion: ${POTIONS[id].name}.`];
+      if (index >= 0) before.splice(index, 1);
+      return [];
+    });
+  });
+}
+
 export function titleScreen({ savedGame = '', modes }) {
   return `<section class="hero title-screen">
     <img class="hero-art" src="/assets/hollow-trail.webp" alt="">
@@ -372,7 +385,7 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
           ${combatPile('discard', 'Discard', player.discardPile.length, seat)}
         </div>
         <div class="turn-actions combat-actions">
-          ${player.potions?.length ? `<details class="combat-potions" data-view-state="combat-potions"><summary class="button">Potions ${player.potions.length}/${POTION_LIMIT}</summary><div class="combat-potion-list">${player.potions.map((id, index) => {
+          ${player.potions?.length ? `<details class="combat-potions" data-view-state="combat-potions"><summary class="button"><span aria-hidden="true">✦</span> Potion pouch <strong>${player.potions.length}/${POTION_LIMIT}</strong></summary><div class="combat-potion-list">${player.potions.map((id, index) => {
             const potion = POTIONS[id];
             return button(`${escape(potion.name)} · ${escape(potion.description)}`, 'use-potion', {
               disabled: !enabled || (potion.heal && player.hp >= player.maxHp),

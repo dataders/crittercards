@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyAction, createRun, previewMoveDamage, previewRoundDamage } from '../game.mjs';
-import { draftDeckHint } from '../views.mjs';
+import { draftDeckHint, potionAcquisitions } from '../views.mjs';
 
 const act = (state, action) => applyAction(state, { player: 0, ...action });
 const attack = (enemy, amount) => Object.assign(enemy, { animal: 'badger', intent: { type: 'attack', amount, target: 0 } });
@@ -96,4 +96,19 @@ test('both players can preview their moves in a simultaneous room until they end
   assert.equal(previewMoveDamage(battle, guestMove)[0].hpLoss, 4);
   const waiting = act(battle, { type: 'endTurn', player: 1 });
   assert.equal(previewMoveDamage(waiting, guestMove), null);
+});
+
+test('potion alerts include duplicate pickups but ignore existing, spent, and restored potions', () => {
+  const before = createRun(['raccoon', 'fox'], 40);
+  before.players[0].potions = ['guardBrew'];
+  before.players[1].potions = ['vigor'];
+  const after = structuredClone(before);
+  after.players[0].potions.push('guardBrew', 'remedy');
+  after.players[1].potions.pop();
+  assert.deepEqual(potionAcquisitions(after, before), [
+    'Latch got a potion: Barkskin Brew.',
+    'Latch got a potion: Moss Remedy.',
+  ]);
+  assert.deepEqual(potionAcquisitions(after, after), []);
+  assert.deepEqual(potionAcquisitions(after, null), []);
 });
