@@ -1,14 +1,15 @@
-import { LEVELS_PER_ACT, TRAIL, trailPosition } from './data.mjs';
+import { DAILY_LEVELS, LEVELS_PER_ACT, TRAIL, trailPosition } from './data.mjs';
 
 export const soloProgressKey = 'crittercards.solo-progress.v1';
 export const dailyBestKey = 'crittercards.daily-best.v1';
 
 export function dailyLevelsCleared(state) {
-  if (state.phase === 'victory') return TRAIL.length;
-  return state.encounter + Number(state.phase === 'reward');
+  if (state.phase === 'victory') return DAILY_LEVELS;
+  return Math.min(DAILY_LEVELS, state.encounter + Number(state.phase === 'reward'));
 }
 
 export function updateDailyBest(best, state) {
+  if (best?.levels > DAILY_LEVELS) best = { ...best, levels: DAILY_LEVELS };
   if (!state?.daily) return best;
   const levels = dailyLevelsCleared(state);
   if (levels === 0 && state.phase !== 'defeat') return best;

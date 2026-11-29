@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceDuelFlip, applyAction, canTakeTurn, createDailyRun, createDuel, duelOpponent, replayDailyResult } from '../game.mjs';
+import { advanceDuelFlip, applyAction, canTakeTurn, createDailyRun, createDuel, duelOpponent, jumpDevBattle, replayDailyResult } from '../game.mjs';
 import { combat } from '../views.mjs';
+import { dailyLevelsCleared } from '../solo-progress.mjs';
 
 function readyDuel(state) {
   return advanceDuelFlip(state, state.startsAt);
@@ -116,4 +117,15 @@ test('the second fighter gets 10 Block before the opening turn only', () => {
     assert.equal(state.activePlayer, first);
     assert.equal(state.players[second].block, 0);
   }
+});
+
+test('Daily Challenge finishes at the first act boss', () => {
+  const level19 = jumpDevBattle(createDailyRun('2026-11-28'), 19, 1, { scene: 'reward' });
+  const level20 = applyAction(level19, { type: 'draft', player: 0 });
+  assert.equal(level20.encounter, 19);
+  assert.equal(level20.phase, 'route');
+  const bossReward = jumpDevBattle(level20, 20, 1, { scene: 'reward' });
+  const victory = applyAction(bossReward, { type: 'draft', player: 0 });
+  assert.equal(victory.phase, 'victory');
+  assert.equal(dailyLevelsCleared(victory), 20);
 });

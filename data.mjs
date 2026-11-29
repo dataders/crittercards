@@ -656,6 +656,7 @@ function woodlandEnemy(animal, level, slot, perilous, tactics) {
 const HARD_LEVELS = new Set([2, 5, 9, 13, 17, 19]);
 
 export const LEVELS_PER_ACT = 20;
+export const DAILY_LEVELS = LEVELS_PER_ACT;
 export const ACTS = [
   { name: 'The Hollow Trail', boss: 'The Ash Regent' },
   { name: 'The Drowned Canopy', boss: 'The Mire Matron' },
