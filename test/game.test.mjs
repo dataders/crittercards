@@ -4,14 +4,14 @@ import test from 'node:test';
 
 import { ACTS, CAMPS, CARDS, CRITTERS, LEVELS_PER_ACT, MERCHANTS, TRAIL, applyAction, createRun, getEncounter, matchup, trailPosition } from '../game.mjs';
 
-import { isEliteRoute } from '../data.mjs';
+import { campaignActEncounters, isEliteRoute } from '../data.mjs';
 
 function eliteCount(path) {
   return path.filter((id, index) => isEliteRoute(TRAIL[index].find((route) => route.id === id))).length;
 }
 
-function replay({ critters, seed, decks, companions }, actions) {
-  let state = createRun(critters, seed, decks, companions);
+function replay({ critters, seed, decks, companions, shortCampaign, simultaneous }, actions) {
+  let state = createRun(critters, seed, decks, companions, { shortCampaign, simultaneous });
   return actions.map((action, index) => {
     try {
       state = applyAction(state, action);
@@ -349,7 +349,55 @@ test('a seeded co-op replay clears all three trial types and defeats the Thorn S
   ]);
 });
 
-test('all three acts have 20 levels and only the last boss ends the campaign', () => {
+for (const mode of ['solo', 'coop']) {
+  test(`the current ${mode} replay clears all 30 levels and both trials per act`, () => {
+    const fixture = new URL(`./fixtures/${mode}-short-campaign.json`, import.meta.url);
+    const { setup, actions } = JSON.parse(readFileSync(fixture, 'utf8'));
+    const timeline = replay(setup, actions);
+    const openings = timeline.filter(({ phase }, index) => phase === 'combat' && actions[index].type === 'route');
+    const levels = ACTS.flatMap((_, index) => campaignActEncounters(index, true));
+    assert.equal(levels.length, 30);
+    assert.deepEqual(openings.map(({ encounter }) => encounter), levels);
+    assert.ok(openings[0].players.every(({ hand }) => hand.length === 5));
+
+    const trials = openings.filter(({ encounter, path }) => path[encounter] === 'trial');
+    assert.deepEqual(trials.map(({ encounter }) => encounter), [4, 8, 24, 28, 44, 48]);
+    for (const { encounter } of trials) {
+      const reward = timeline.find((state) => state.encounter === encounter && state.phase === 'reward');
+      assert.ok(reward, `Expected trial reward for encounter ${encounter + 1}`);
+      assert.ok(reward.rewardOptions.every((offers) => offers.includes(getEncounter(reward).trialReward)));
+    }
+
+    for (const [index, { boss }] of ACTS.entries()) {
+      const encounter = (index + 1) * LEVELS_PER_ACT - 1;
+      const rewardIndex = timeline.findIndex((state) => state.encounter === encounter && state.phase === 'reward');
+      assert.ok(rewardIndex >= 0, `Expected a reward after ${boss}`);
+      assert.deepEqual(timeline[rewardIndex].enemies.filter((enemy) => enemy.boss).map(({ name, hp }) => [name, hp]), [[boss, 0]]);
+      if (index < ACTS.length - 1) {
+        const nextAct = timeline.slice(rewardIndex).find((state) => state.encounter === encounter + 1 && state.phase === 'route');
+        assert.ok(nextAct, `Expected to advance after ${boss}`);
+        assert.ok(nextAct.players.every(({ hp, maxHp }) => hp === maxHp));
+      }
+    }
+
+    const final = timeline.at(-1);
+    assert.equal(final.phase, 'victory');
+    assert.deepEqual(replay(setup, actions).at(-1), final);
+    assert.deepEqual(final.visitedShops, [3, 7, 23, 27, 43, 47]);
+    assert.deepEqual(final.visitedCamps, [2, 6, 22, 26, 42, 46]);
+    for (const action of ['buy', 'removeCard', 'usePotion']) {
+      assert.ok(actions.some(({ type }) => type === action), `Expected a recorded ${action} action`);
+    }
+    if (mode === 'coop') {
+      assert.equal(openings[0].simultaneous, true);
+      const actionsInFirstRound = actions.filter((_, index) =>
+        timeline[index].phase === 'combat' && timeline[index].round === 1 && timeline[index].encounter === 0);
+      assert.ok(actionsInFirstRound.some(({ player, type }) => player === 1 && type === 'play'));
+    }
+  });
+}
+
+test('the legacy trail still has 20 levels per act', () => {
   assert.ok(Object.values(MERCHANTS).every((shop) => shop.stock.every((card) => card.price >= 15)));
   assert.equal(TRAIL.length, 60);
   assert.equal(CAMPS.length, 15);
