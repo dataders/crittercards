@@ -74,11 +74,14 @@ Run from the repository root. The CLI uses the same setup as the in-game Dev Box
 
 ```sh
 node scripts/dev-box.mjs --list
+node scripts/dev-box.mjs 'scene=character'
 node scripts/dev-box.mjs 'scene=route&level=4'
 node scripts/dev-box.mjs 'scene=boss&level=11&round=2&seed=42'
 node scripts/dev-box.mjs 'opponent=The%20Ash%20Regent&fighter=fox&hp=12&energy=3&block=4'
 node scripts/dev-box.mjs 'scene=combat&level=4&campaign=full'
 ```
+
+The browser Dev Box’s **Character selection** button opens the normal single-player picker with your current collection. The CLI’s `scene=character` reports the roster available to a fresh profile. Pass one of its IDs as `fighter` with a run scene to start playing.
 
 `--list` shows opponents and special levels for the selected campaign. A boss jump lands on the first boss at or after the requested level. Practice also accepts `opponent=bot`. A fresh jump starts with the fighter's starter deck. To reproduce a battle with an existing run's deck and effects, save the Dev Box's copied battle code to a text file.
 
