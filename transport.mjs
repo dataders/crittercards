@@ -88,7 +88,9 @@ function connect(data) {
             before.rematch[seat] === latest.rematch[seat];
           const sameSurrender = action.type === 'surrender' && latest.state?.phase === 'combat' &&
             before.state?.runId === latest.state.runId;
-          if (!sameSetup && !sameDraft && !sameCamp && !sameRematch && !sameSurrender) throw error;
+          const sameBotQueue = ['acceptHuman', 'stopBotSearch'].includes(action.type) &&
+            latest.searchingWithBot && (action.type !== 'acceptHuman' || latest.humanReady);
+          if (!sameSetup && !sameDraft && !sameCamp && !sameRematch && !sameSurrender && !sameBotQueue) throw error;
         }
       }
     },
@@ -154,6 +156,11 @@ export async function createRoom(critterId, { duel = false } = {}) {
 
 export async function findPublicMatch({ duel = false } = {}) {
   return connect(await request('/api/matchmaking', { method: 'POST', data: { duel } }));
+}
+
+export function dailyLeaderboard(code, score) {
+  const path = '/api/daily-boards' + (code ? '/' + encodeURIComponent(code) : '');
+  return request(path, !code || score ? { method: 'POST', data: score ?? {} } : {});
 }
 
 export async function joinRoom(code, critterId) {

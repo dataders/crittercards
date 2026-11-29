@@ -14,7 +14,7 @@ import { createAudioController } from './audio.mjs';
 import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, readStorage, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, progress, purse, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
-import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom } from './transport.mjs';
+import { createRoom, dailyLeaderboard, findPublicMatch, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom } from './transport.mjs';
 
 const game = document.querySelector('#game');
 const godotMode = location.pathname === '/godot';
@@ -62,6 +62,16 @@ const cardKey = 'crittercards.cards.v1';
 const roomKey = 'crittercards.room.v1';
 const devCheckpointKey = 'crittercards.dev-checkpoint.v1';
 const dailyKey = 'crittercards.daily.v1';
+const dailyBoardKey = 'crittercards.daily-board.v1';
+const favoritesKey = 'crittercards.favorites.v1';
+const favorites = readStorage(localStorage, favoritesKey, {});
+const favoriteFighters = new Set(favorites.fighters ?? []);
+const favoriteSkins = new Map(Object.entries(favorites.skins ?? {}));
+const dailyBoardDialog = document.querySelector('#daily-board');
+const dailyBoardJoin = document.querySelector('#daily-board-join');
+const dailyBoardScore = document.querySelector('#daily-board-score');
+const dailyBoardStatus = document.querySelector('#daily-board-status');
+let dailyBoardCode = readStorage(localStorage, dailyBoardKey, {}).code ?? '';
 const duplicatePrice = 5;
 setInterval(refreshDuelClock, 250);
 let battleOpening;
@@ -134,6 +144,10 @@ const skinPreferences = new Map(Object.entries(mutationData.equipped ?? {}));
 function equippedSkin(id) {
   const skin = skinPreferences.get(id);
   return skin && variants.has(recruitKey(id, skin)) ? skin : null;
+}
+
+function saveFavorites() {
+  return writeStorage(localStorage, favoritesKey, { fighters: [...favoriteFighters], skins: Object.fromEntries(favoriteSkins) });
 }
 
 function refreshMutationCollection() {
@@ -325,9 +339,22 @@ function roster(seat, picks, enabled, companions, setupActions, soloDeck) {
   const creatures = Object.values(CRITTERS).filter(({ animal }) => animal);
   const filtered = creatures.filter(({ id }) => ui.filter === 'all' || collection.has(id) === (ui.filter === 'owned'));
   const cousin = Object.hasOwn(COUSINS, picks[seat] ?? '');
-  const animalCard = (critter) => cousin ? `<div class="familiar-option">${rosterCard(critter, seat, picks, enabled)}${button(companions[seat] === critter.id ? '✓ Companion selected' : 'Choose as companion', 'pick-companion', { disabled: !enabled || !collection.has(critter.id), data: `data-seat="${seat}" data-id="${escape(critter.id)}" aria-label="Choose ${escape(critter.name)} as companion" aria-pressed="${companions[seat] === critter.id}"` })}</div>` : rosterCard(critter, seat, picks, enabled);
+  const animalCard = (critter) => `<div class="familiar-option">
+    ${rosterCard(critter, seat, picks, enabled)}
+    ${cousin ? button(companions[seat] === critter.id ? '✓ Companion selected' : 'Choose as companion', 'pick-companion', { disabled: !enabled || !collection.has(critter.id), data: `data-seat="${seat}" data-id="${escape(critter.id)}" aria-label="Choose ${escape(critter.name)} as companion" aria-pressed="${companions[seat] === critter.id}"` }) : ''}
+    ${collection.has(critter.id) ? button(favoriteFighters.has(critter.id) ? '★ Pinned' : '☆ Pin fighter', 'favorite-fighter', {
+      style: 'ghost', data: `data-id="${critter.id}" aria-label="Pin ${escape(critter.name)}" aria-pressed="${favoriteFighters.has(critter.id)}"`,
+    }) : ''}
+    ${favoriteSkins.has(critter.id) && favoriteSkins.get(critter.id) !== equippedSkin(critter.id) &&
+      variants.has(recruitKey(critter.id, favoriteSkins.get(critter.id))) ? button('Equip favorite skin', 'favorite-equip', {
+        style: 'ghost', data: `data-id="${critter.id}" aria-label="Equip favorite skin for ${escape(critter.name)}"`,
+      }) : ''}
+  </div>`;
+  const owned = creatures.filter(({ id }) => collection.has(id));
+  const pinned = owned.filter(({ id }) => favoriteFighters.has(id));
   return `
       ${solo ? '' : `<div class="section-heading"><h2>${playerName(seat)}</h2><span class="muted">${enabled ? 'Choose a character' : picks[seat] ? 'Character chosen' : 'Waiting to choose'}</span></div>`}
+      ${pinned.length ? `<h3>Favorites</h3><div class="critter-grid">${pinned.map(animalCard).join('')}</div>` : ''}
       <details class="type-key" data-view-state="type-key"><summary>Type strengths</summary><p>Ember beats Grove · Grove beats Tide · Tide beats Stone · Stone beats Ember</p></details>
       <div class="turn-actions setup-actions">
         <h3>The four cousins</h3>
@@ -346,7 +373,7 @@ function roster(seat, picks, enabled, companions, setupActions, soloDeck) {
         ${companions[seat] ? `<div class="companion-preview">${art(companions[seat], 'companion-art', companions[seat], equippedSkin(companions[seat]))}<span><strong>${escape(CRITTERS[companions[seat]].name)} · ${escape(COMPANION_ABILITIES[companions[seat]].name)}</strong><br>${escape(TYPES[CRITTERS[companions[seat]].type].name)} type · free once per round<br>${escape(getCompanionDescription(companions[seat], 0, { solo }))}</span></div>` : ''}
       </section>` : ''}
       <h3>Recruited familiars</h3>
-      <div class="critter-grid">${creatures.filter(({ id }) => collection.has(id)).map(animalCard).join('')}</div>
+      <div class="critter-grid">${owned.filter(({ id }) => !favoriteFighters.has(id)).map(animalCard).join('') || '<p>All recruited familiars are pinned above.</p>'}</div>
       <details class="creature-library" data-view-state="creature-library" ${ui.showCreatures ? 'open' : ''}><summary>Creature collection · ${collectionCount()} / ${Object.keys(CRITTER_UNLOCKS).length} recruited</summary>
       <div class="roster-filters" aria-label="Filter creatures">
         ${[['all', 'All creatures'], ['owned', 'Recruited'], ['locked', 'Unrecruited']].map(([id, label]) =>
@@ -391,6 +418,10 @@ function soloGoalsPanel() {
 
 function lobby() {
   const room = ui.room;
+  if (room?.waitingForHost) return `<section class="lobby-panel">
+    <h1>Opponent found</h1><p>Your opponent is playing a bot. They can accept now or finish their duel first.</p>
+    ${button('Leave queue', 'leave-bot-wait', { disabled: ui.pending })}
+  </section>`;
   const { saved, corrupt } = !room ? savedRunStatus(localStorage) : {};
   const autosave = godotMode && !room ? godotSoloSaveStatus(localStorage) : {};
   const showingSetup = ui.showSetup || room;
@@ -403,6 +434,7 @@ function lobby() {
     ${!room && godotMode ? button('1v1 a friend', 'create-duel', { disabled: ui.pending }) : ''}
     ${!room && godotMode ? button('Find a 1v1 opponent', 'public-duel', { disabled: ui.pending }) : ''}
     ${!room && godotMode ? button('Daily challenge', 'daily') : ''}
+    ${!room && godotMode ? button('Daily leaderboard', 'daily-board') : ''}
   </div>`;
   if (!showingSetup) return titleScreen({
     savedGame: [
@@ -699,6 +731,9 @@ function renderMutationIndex() {
         ${locations.length ? `<p class="mutation-location">Look for them at ${locations.map(escape).join(' or ')}.</p>` : ''}
         ${owned.length ? `<label class="mutation-skin-label">Skin <select data-skin-animal="${id}" aria-label="Skin for ${escape(name)}">
           <option value="standard">Standard</option>${owned.map((kind) => `<option value="${kind}" ${skin === kind ? 'selected' : ''}>${MUTATIONS[kind].name}</option>`).join('')}
+        </select></label>
+        <label class="mutation-skin-label">Favorite skin <select data-favorite-skin="${id}" aria-label="Favorite skin for ${escape(name)}">
+          <option value="">None</option>${owned.map((kind) => `<option value="${kind}" ${favoriteSkins.get(id) === kind ? 'selected' : ''}>${MUTATIONS[kind].name}</option>`).join('')}
         </select></label>` : ''}
       </div>
     </article>`;
@@ -747,6 +782,14 @@ equipRarest.addEventListener('click', () => {
 });
 
 mutationIndex.addEventListener('change', (event) => {
+  const favorite = event.target.dataset.favoriteSkin;
+  if (favorite) {
+    const selected = event.target.value;
+    if (selected && variants.has(recruitKey(favorite, selected))) favoriteSkins.set(favorite, selected);
+    else favoriteSkins.delete(favorite);
+    if (!saveFavorites()) equipRarestStatus.textContent = 'Could not save the favorite skin.';
+    return;
+  }
   const { skinAnimal: id } = event.target.dataset;
   const skin = event.target.value;
   refreshMutationCollection();
@@ -891,8 +934,18 @@ function duelStatus(state) {
   return `<div class="duel-status">
     ${score ? `<strong>Best of 3 · Player 1 ${score[0]}–${score[1]} Player 2</strong>` : ''}
     ${clock ? `<span>Player ${state.activePlayer + 1} · <time id="duel-turn-clock"></time></span>
+      ${state.reconnectUntil ? '<span>Reconnect grace period</span>' : ''}
       ${button('Surrender', 'duel-surrender', { disabled: ui.pending })}` : ''}
   </div>`;
+}
+
+function botQueueStatus(room) {
+  if (!room?.searchingWithBot) return '';
+  return `<section class="duel-status bot-queue" aria-label="Public duel queue">
+    <span role="status">${room.humanReady ? 'Opponent found. Accept now or finish your bot duel first.' : 'Searching for a human opponent while you play.'}</span>
+    ${room.humanReady ? button('Accept opponent', 'accept-human', { style: 'primary', disabled: ui.pending }) : ''}
+    ${button('Stop searching', 'stop-bot-search', { disabled: ui.pending })}
+  </section>`;
 }
 
 function refreshDuelClock() {
@@ -906,6 +959,70 @@ function refreshDuelClock() {
 function dailySummary(state) {
   const cleared = state.phase === 'victory' ? TRAIL.length : state.encounter;
   return `Crittercards Daily · ${state.daily} UTC · ${CRITTERS[state.players[0].critterId].name} · ${cleared}/${TRAIL.length} levels cleared`;
+}
+
+function renderDailyBoard(board) {
+  dailyBoardCode = board.code;
+  const saved = readStorage(localStorage, dailyBoardKey, {});
+  writeStorage(localStorage, dailyBoardKey, { ...saved, code: board.code });
+  dailyBoardJoin.elements.code.value = board.code;
+  dailyBoardStatus.textContent = `Friend code ${board.code} · ${board.day} UTC`;
+  document.querySelector('#daily-board-scores').innerHTML = board.entries.length
+    ? board.entries.map(({ name, levels }) => `<li>${escape(name)} · ${levels} levels cleared</li>`).join('')
+    : '<li>No scores posted today.</li>';
+  const run = readStorage(localStorage, dailyKey, null);
+  dailyBoardScore.hidden = run?.daily !== board.day || !['victory', 'defeat'].includes(run.phase);
+}
+
+async function loadDailyBoard(code, score) {
+  dailyBoardStatus.textContent = 'Loading leaderboard…';
+  dailyBoardScore.hidden = true;
+  try {
+    renderDailyBoard(await dailyLeaderboard(code, score));
+  } catch (error) {
+    dailyBoardStatus.textContent = error.message;
+    document.querySelector('#daily-board-scores').replaceChildren();
+  }
+}
+
+dailyBoardJoin.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const code = dailyBoardJoin.elements.code.value.trim().toUpperCase();
+  if (!/^[A-Z2-9]{10}$/.test(code)) {
+    dailyBoardStatus.textContent = 'Enter the 10-character friend code.';
+    return;
+  }
+  loadDailyBoard(code);
+});
+
+document.querySelector('#daily-board-create').addEventListener('click', () => loadDailyBoard());
+
+dailyBoardScore.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const run = readStorage(localStorage, dailyKey, null);
+  if (!dailyBoardCode || !run || !['victory', 'defeat'].includes(run.phase)) return;
+  const saved = readStorage(localStorage, dailyBoardKey, {});
+  const member = saved.member ?? crypto.randomUUID();
+  const name = dailyBoardScore.elements.name.value.trim();
+  if (!name) {
+    dailyBoardStatus.textContent = 'Enter a display name.';
+    return;
+  }
+  writeStorage(localStorage, dailyBoardKey, { ...saved, member, name });
+  loadDailyBoard(dailyBoardCode, {
+    date: run.daily, name, member, levels: run.phase === 'victory' ? TRAIL.length : run.encounter,
+  });
+});
+
+function seriesRecap(room) {
+  if (!room?.seriesRecap?.length) return '';
+  return `<details class="series-recap" open><summary>Series recap</summary>
+    <ol>${room.seriesRecap.map(({ winner, fighters }, index) => `<li>
+      <strong>Game ${index + 1} · ${playerName(winner)} won</strong>
+      <span>${fighters.map(({ critterId, hp, maxHp }) =>
+        `${escape(CRITTERS[critterId].name)} ${hp}/${maxHp} HP`).join(' · ')}</span>
+    </li>`).join('')}</ol>
+  </details>`;
 }
 
 function conclusion(state) {
@@ -924,6 +1041,7 @@ function conclusion(state) {
       <p>${escape(CRITTERS[state.players[state.winner].critterId].name)} wins in round ${state.round}.</p>
       ${state.duelEnd ? `<p>${won ? 'Your opponent' : 'You'} ${state.duelEnd === 'timeout' ? 'ran out of time' : 'surrendered'}.</p>` : ''}
       ${seriesWinner >= 0 ? `<strong>${seriesWinner === ui.room.seat ? 'You won the series!' : 'Your opponent won the series.'}</strong>` : ''}
+      ${seriesRecap(ui.room)}
       ${godotMode ? godotBattleLog(state) : ''}
       ${rematch}
       ${button('Back to title', 'home', { style: 'secondary' })}
@@ -931,7 +1049,7 @@ function conclusion(state) {
   }
   if (state.daily) return `<section class="end-panel">
     <h1>Daily challenge complete</h1><p>${escape(dailySummary(state))}</p>
-    <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Back to title', 'home')}</div>
+    <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Daily leaderboard', 'daily-board')}${button('Back to title', 'home')}</div>
   </section>`;
   const won = state.phase === 'victory';
   return `<section class="end-panel">
@@ -1252,7 +1370,7 @@ function render() {
   }
   for (const child of [...game.children]) if (child !== godotFrame) child.remove();
   game.toggleAttribute('data-godot-combat', primaryGodot);
-  game.insertAdjacentHTML('afterbegin', `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${state?.duel ? duelStatus(state) : ''}${godotBattle ? godotBattleTools(state) : ''}${scene}</div>`);
+  game.insertAdjacentHTML('afterbegin', `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${botQueueStatus(ui.room)}${state?.duel ? duelStatus(state) : ''}${godotBattle ? godotBattleTools(state) : ''}${scene}</div>`);
   refreshDuelClock();
   if (godotMode) updateGodotBattle(state, primaryGodot);
   const focusedGameField = restoreViewState(game, gameView);
@@ -1374,7 +1492,7 @@ function attachRoom(room) {
     renderRoomUpdate();
   }, (error) => {
     if (ui.room !== room) return;
-    if (waitingForPublicMatch(room) && isTerminalRoomError(error)) {
+    if ((waitingForPublicMatch(room) || room.waitingForHost) && isTerminalRoomError(error)) {
       home('online');
       ui.notice = 'The public lobby closed. Find another match to rejoin the queue.';
       render();
@@ -1986,6 +2104,13 @@ document.addEventListener('click', async (event) => {
     render();
     return;
   }
+  if (action === 'daily-board') {
+    dailyBoardDialog.showModal();
+    dailyBoardJoin.elements.code.value = dailyBoardCode;
+    dailyBoardScore.elements.name.value = readStorage(localStorage, dailyBoardKey, {}).name ?? '';
+    if (dailyBoardCode) loadDailyBoard(dailyBoardCode);
+    return;
+  }
   if (action === 'share-daily' && state?.daily) {
     try {
       await navigator.clipboard.writeText(dailySummary(state));
@@ -2002,6 +2127,15 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'seat') ui.pickSeat = seat;
   if (action === 'filter') ui.filter = id;
+  if (action === 'favorite-fighter' && collection.has(id)) {
+    if (favoriteFighters.has(id)) favoriteFighters.delete(id);
+    else favoriteFighters.add(id);
+    if (!saveFavorites()) ui.error = 'Could not save the favorite fighter.';
+  }
+  if (action === 'favorite-equip' && variants.has(recruitKey(id, favoriteSkins.get(id)))) {
+    skinPreferences.set(id, favoriteSkins.get(id));
+    if (!saveMutationCollection()) ui.error = 'Could not equip the favorite skin.';
+  }
   if (action === 'create' || action === 'create-duel') {
     return runRemote(async () => attachRoom(await createRoom(undefined, { duel: action === 'create-duel' })));
   }
@@ -2037,6 +2171,15 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (action === 'add-bot' && waitingForPublicMatch(ui.room)) return dispatch({ type: 'addBot' });
+  if (action === 'accept-human' && ui.room?.humanReady) return dispatch({ type: 'acceptHuman' });
+  if (action === 'stop-bot-search' && ui.room?.searchingWithBot) return dispatch({ type: 'stopBotSearch' });
+  if (action === 'leave-bot-wait' && ui.room?.waitingForHost) {
+    const room = ui.room;
+    return runRemote(async () => {
+      try { await room.act({ type: 'leaveBotWait' }); }
+      finally { if (ui.room === room) home('online'); }
+    });
+  }
   if (action === 'start') {
     startMusic(state);
     if (ui.room) return dispatch({ type: 'start' });
