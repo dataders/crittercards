@@ -73,6 +73,10 @@ const favoriteSkins = new Map(Object.entries(favorites.skins ?? {}));
 const dailyBoardDialog = document.querySelector('#daily-board');
 const dailyBoardScore = document.querySelector('#daily-board-score');
 const dailyBoardStatus = document.querySelector('#daily-board-status');
+const dailyBoardButton = document.querySelector('#board-daily');
+const allTimeBoardButton = document.querySelector('#board-all-time');
+let showingAllTime = false;
+let boardRequest = 0;
 const duplicatePrice = 5;
 setInterval(refreshDuelClock, 250);
 let battleOpening;
@@ -963,25 +967,33 @@ function dailySummary(state) {
 }
 
 function renderDailyBoard(board) {
-  dailyBoardStatus.textContent = `Game-wide leaderboard · ${board.day} UTC`;
+  dailyBoardStatus.textContent = showingAllTime ? 'Top 100 verified scores across all dates.' : `Daily top 100 · ${board.day} UTC`;
   document.querySelector('#daily-board-scores').innerHTML = board.entries.length
-    ? board.entries.map(({ name, levels }) => `<li>${escape(name)} · ${levels} levels cleared</li>`).join('')
-    : '<li>No scores posted today.</li>';
+    ? board.entries.map(({ name, levels, date }) => `<li>${escape(name)} · ${levels} levels cleared${date ? ` · ${escape(date)}` : ''}</li>`).join('')
+    : `<li>${showingAllTime ? 'No all-time scores yet.' : 'No scores posted today.'}</li>`;
   const run = readStorage(localStorage, dailyKey, null);
   dailyBoardScore.hidden = run?.daily !== board.day || !Array.isArray(run.dailyActions) ||
     !['victory', 'defeat'].includes(run.phase);
 }
 
 async function loadDailyBoard(score) {
+  const request = ++boardRequest;
+  dailyBoardButton.setAttribute('aria-pressed', String(!showingAllTime));
+  allTimeBoardButton.setAttribute('aria-pressed', String(showingAllTime));
   dailyBoardStatus.textContent = 'Loading leaderboard…';
   dailyBoardScore.hidden = true;
   try {
-    renderDailyBoard(await dailyLeaderboard(score));
+    const board = await dailyLeaderboard(score, showingAllTime);
+    if (request === boardRequest) renderDailyBoard(board);
   } catch (error) {
+    if (request !== boardRequest) return;
     dailyBoardStatus.textContent = error.message;
     document.querySelector('#daily-board-scores').replaceChildren();
   }
 }
+
+dailyBoardButton.addEventListener('click', () => { showingAllTime = false; loadDailyBoard(); });
+allTimeBoardButton.addEventListener('click', () => { showingAllTime = true; loadDailyBoard(); });
 
 dailyBoardScore.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -2110,6 +2122,7 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'daily-board') {
     dailyBoardDialog.showModal();
+    showingAllTime = false;
     dailyBoardScore.elements.name.value = readStorage(localStorage, dailyBoardKey, {}).name ?? '';
     loadDailyBoard();
     return;

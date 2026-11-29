@@ -434,16 +434,24 @@ function advanceDuelClock(room, now) {
 function loadDailyBoard(file) {
   if (file) {
     try {
-      const { day, entries } = JSON.parse(readFileSync(file, 'utf8'));
-      return { day, entries: new Map(entries), file };
+      const { day, entries, allTime } = JSON.parse(readFileSync(file, 'utf8'));
+      return {
+        day, entries: new Map(entries), file,
+        allTime: new Map(allTime ?? entries.map(([member, entry]) => [member, { ...entry, date: day }])),
+      };
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  return { day: null, entries: new Map(), file };
+  return { day: null, entries: new Map(), allTime: new Map(), file };
 }
 
-async function handleDailyBoard(board, request, response) {
+function rankLeaderboard(entries) {
+  return [...entries].sort(([, a], [, b]) =>
+    b.levels - a.levels || (a.date ?? '').localeCompare(b.date ?? '') || a.name.localeCompare(b.name));
+}
+
+async function handleDailyBoard(board, request, response, allTime) {
   const submission = request.method === 'POST' ? await readJson(request, 384 * 1024) : null;
   const day = new Date().toISOString().slice(0, 10);
   if (board.day !== day) {
@@ -461,17 +469,22 @@ async function handleDailyBoard(board, request, response) {
     catch { throw new RequestError(400, 'This daily result could not be verified. Finish a new daily run and try again.'); }
     const previous = board.entries.get(member);
     const entries = new Map(board.entries).set(member, { name: name.trim(), levels: Math.max(levels, previous?.levels ?? 0) });
-    const ranked = [...entries].sort(([, a], [, b]) => b.levels - a.levels || a.name.localeCompare(b.name)).slice(0, 1000);
+    const ranked = rankLeaderboard(entries).slice(0, 1000);
+    const best = new Map(board.allTime);
+    const previousBest = best.get(member);
+    if (!previousBest || levels > previousBest.levels) best.set(member, { name: name.trim(), levels, date });
+    const bestRanked = rankLeaderboard(best).slice(0, 1000);
     if (board.file) {
       const temp = board.file + '.tmp';
-      writeFileSync(temp, JSON.stringify({ day, entries: ranked }), { mode: 0o600 });
+      writeFileSync(temp, JSON.stringify({ day, entries: ranked, allTime: bestRanked }), { mode: 0o600 });
       renameSync(temp, board.file);
     }
     board.entries = new Map(ranked);
+    board.allTime = new Map(bestRanked);
   } else if (request.method !== 'GET') {
     throw new RequestError(405, 'Method not allowed.');
   }
-  const ranked = [...board.entries].sort(([, a], [, b]) => b.levels - a.levels || a.name.localeCompare(b.name));
+  const ranked = rankLeaderboard(allTime ? board.allTime : board.entries);
   sendJson(response, 200, { day, entries: ranked.slice(0, 100).map(([, entry]) => entry) });
 }
 
@@ -612,8 +625,8 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         return;
       }
 
-      if (pathname === '/api/daily-leaderboard') {
-        await handleDailyBoard(dailyBoard, request, response);
+      if (pathname === '/api/daily-leaderboard' || pathname === '/api/all-time-leaderboard') {
+        await handleDailyBoard(dailyBoard, request, response, pathname === '/api/all-time-leaderboard');
         return;
       }
       const publicMatch = pathname === '/api/matchmaking';
