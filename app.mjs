@@ -1508,12 +1508,12 @@ function godotUiAction(state, action, payload) {
   const player = godotSceneSeat(state);
   const model = godotRunModel(state, player);
   if (action === 'menu') return showGodotMenu();
-  if (action === 'room-code' && model.recovery_available) {
+  if (action === 'room-code' && model.hud.recovery_available) {
     godotRecoveryOpen = !godotRecoveryOpen;
     render();
     return;
   }
-  if (action === 'copy-room-code' && model.recovery_available && godotRecoveryOpen) {
+  if (action === 'copy-room-code' && model.hud.recovery_available && godotRecoveryOpen) {
     return runRemote(async () => {
       ui.error = '';
       try {
@@ -1590,12 +1590,6 @@ if (godotMode) window.crittercardsGodot = {
     if (kind === 'ui_action') return godotUiAction(state, index, target);
     if (state.phase !== 'combat') return;
     const player = combatSeat(state, ui.room);
-    if (kind === 'draw' || kind === 'discard') {
-      battleCardsView = { seat: player, kind };
-      renderBattleCards(state);
-      if (!battleDeck.open) battleDeck.showModal();
-      return;
-    }
     if (kind === 'cancel' && godotAim !== null) {
       godotAim = null;
       render();
@@ -1706,7 +1700,7 @@ function render() {
   }
   for (const child of [...game.children]) if (child !== godotFrame) child.remove();
   game.toggleAttribute('data-godot-combat', Boolean(primaryGodot && godotBattle));
-  game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && !state.duel && !state.daily));
+  game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && godotCampaign));
   const duelTools = botQueueStatus(ui.room) + (state?.duel ? duelStatus(state) : '');
   const loading = primaryGodot && !godotDelivery ? '<p class="status-line" role="status">Loading Godot…</p>' : '';
   const fallback = loading || (canUseGodot && !primaryGodot) ? `<div class="godot-fallback">${loading}${godotLoadFailed ? retryGodot : browserControls}</div>` : '';

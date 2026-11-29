@@ -68,7 +68,7 @@ func _exercise() -> void:
 	_check(intent.text == "Gain 11 Block" and intent.global_position.y < vital.global_position.y and "7 Block" in rival.tooltip_text, "Next block intent is above current HP and Block")
 	_check(matchup.text == "Tide · Resists Stone −25%" and "loses one stack" in rival.tooltip_text, "Rival matchup and poison details remain visible")
 	_check(forecast.text == "Hit: 6 HP loss" and rival.has_theme_stylebox_override("normal"), "Aimed damage and local target cue appear")
-	_check(battle.labels.incoming.text == "End turn → 4 HP loss" and "absorbs 7" in battle.labels.incoming.tooltip_text, "Round forecast distinguishes damage and Block")
+	_check(battle.labels.incoming.text == "End turn · 4 HP loss" and "absorbs 7" in battle.labels.incoming.tooltip_text, "Round forecast distinguishes damage and Block")
 	_check(rival.get_global_rect().end.x < 640 and forecast.get_global_rect().end.y < battle.potion_row.global_position.y, "Rival panel fits the compact canvas and stays above potions")
 	_check(battle.buttons.turn.get_global_rect().end.y <= 620 and battle.buttons.draw_pile.get_global_rect().end.y <= 620, "Combat controls are inside the compact canvas")
 	var cancel := InputEventAction.new()
@@ -103,6 +103,7 @@ func _exercise() -> void:
 	_check(_ids(battle.hand) == ["brace", "strike", "guard"] and _ids(battle.draw_pile) == ["_back"] and _ids(battle.discard).is_empty(), "Reshuffle reconciles cards across all zones")
 	for card: Card in battle.draw_pile.cards_node.get_children():
 		_check(not card.show_front and _face(card).disabled, "Draw pile never exposes a drag source")
+	await _exercise_secret_star(battle)
 	await _exercise_touch(battle)
 	battle._apply_model({"active": false, "run_ui": {"screen": "map"}})
 	_check(not battle.hand.visible and not battle.buttons.turn.visible, "Leaving battle hides native input")
@@ -115,6 +116,82 @@ func _exercise() -> void:
 		for failure in failures:
 			printerr(failure)
 	quit(int(not failures.is_empty()))
+
+
+func _exercise_secret_star(battle: CombatFixture) -> void:
+	var game := _snapshot(["guard", "secretStar"], [], 2)
+	battle.size = Vector2(1180, 770)
+	battle._apply_model(game)
+	await process_frame
+	var star: Card = battle.hand.cards_node.get_child(1)
+	var face := _face(star)
+	_check(face.name_label.text == "Secret Star" and face.cost_label.text == "3" and face.illustration.texture != null, "Secret Star shows its own art, name and energy")
+	var preview: Control = face._make_drag_preview(Vector2(30, 20))
+	battle.add_child(preview)
+	var display: Button = preview.get_child(0)
+	_check(display.modulate == Color.WHITE and display.get_node("Illustration").texture == face.illustration.texture, "Secret Star drag preview retains full-opacity art")
+	var background: Color = display.get_theme_stylebox("normal").bg_color
+	_print_and_check_contrast("title", display.get_node("Title").get_theme_color("font_color"), background)
+	_print_and_check_contrast("rules", display.get_node("Description").get_theme_color("font_color"), background)
+	_print_and_check_contrast("type", display.get_node("Rarity").get_theme_color("font_color"), background)
+	var cost: Label = display.get_node("Cost")
+	_print_and_check_contrast("energy", cost.get_theme_color("font_color"), cost.get_theme_stylebox("normal").bg_color)
+	preview.queue_free()
+
+	battle.actions.clear()
+	face.grab_focus()
+	_key(KEY_ENTER)
+	_check(battle.actions == [["card", 1, -1]], "Focused Secret Star handles keyboard Enter")
+	var selected := game.duplicate(true)
+	selected.targeting = true
+	selected.hand[1].selected = true
+	selected.rivals[0].forecast = "Hit: 12 HP loss · 7 blocked"
+	battle._apply_model(selected)
+	await process_frame
+	var target: Button = battle.rivals.get_child(0)
+	_check(target.has_focus(), "Arming Secret Star puts keyboard focus on the first legal rival")
+	_key(KEY_ESCAPE)
+	_check(battle.actions == [["card", 1, -1], ["cancel", -1, -1]], "Escape cancels Secret Star without a target submission")
+	battle._apply_model(game)
+	await process_frame
+	_check(_ids(battle.hand) == ["guard", "secretStar"] and battle.labels.energy.text == "3", "Canceled Secret Star leaves the hand and energy intact")
+	face.grab_focus()
+	_key(KEY_ENTER)
+	battle._apply_model(selected)
+	await process_frame
+	_key(KEY_ENTER)
+	_check(battle.actions.slice(-2) == [["card", 1, -1], ["target", 0, -1]], "Keyboard Secret Star arms then submits its legal rival exactly once")
+
+	battle.actions.clear()
+	battle._apply_model(game)
+	await process_frame
+	battle._drag_to(Vector2.ZERO, star, 1)
+	battle._drop_on_player(Vector2.ZERO, star)
+	_check(battle.actions.is_empty(), "Dropping Secret Star on a defeated rival or the player spends nothing")
+	battle._drag_to(Vector2.ZERO, star, 2)
+	_check(battle.actions == [["drag", 1, 2]], "Secret Star drag submits the target and exact hand slot")
+
+
+func _key(code: Key) -> void:
+	for value in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.pressed = value
+		root.push_input(event)
+
+
+func _print_and_check_contrast(part: String, foreground: Color, background: Color) -> void:
+	var a := _luminance(foreground)
+	var b := _luminance(background)
+	var contrast := (maxf(a, b) + 0.05) / (minf(a, b) + 0.05)
+	print("Secret Star drag %s #%s on #%s %.3f:1" % [part, foreground.to_html(false), background.to_html(false), contrast])
+	_check(contrast >= 4.5, "Secret Star drag %s contrast meets 4.5:1" % part)
+
+
+func _luminance(color: Color) -> float:
+	var linear := color.srgb_to_linear()
+	return linear.r * 0.2126 + linear.g * 0.7152 + linear.b * 0.0722
 
 
 func _exercise_touch(battle: CombatFixture) -> void:
@@ -204,9 +281,11 @@ func _snapshot(hand: Array, discard: Array, draw: int) -> Dictionary:
 
 
 func _make_card(id: String, index: int) -> Dictionary:
-	var attack := id == "strike"
+	var is_star := id == "secretStar"
+	var attack := id == "strike" or is_star
 	return {
-		"id": id, "index": index, "name": "Claw Strike" if attack else "Hold Fast", "cost": 1,
-		"text": "Deal 6 damage." if attack else "Gain 8 Block.", "rarity": "Common",
+		"id": id, "index": index, "name": "Secret Star" if is_star else ("Claw Strike" if attack else "Hold Fast"), "cost": 3 if is_star else 1,
+		"text": "Deal 20 damage. Exhaust." if is_star else ("Deal 6 damage." if attack else "Gain 8 Block."),
+		"rarity": "Signature" if is_star else "Common",
 		"type": "attack" if attack else "skill", "enabled": true, "requiresTarget": attack,
 	}

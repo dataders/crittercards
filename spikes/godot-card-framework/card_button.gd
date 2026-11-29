@@ -24,6 +24,8 @@ func _get_drag_data(at: Vector2) -> Variant:
 func _make_drag_preview(at: Vector2) -> Control:
 	var preview := Control.new()
 	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.z_index = 100
+
 	# Godot moves the preview root to the pointer. Preserve where the player grabbed the card.
 	var face := duplicate(0) as Button
 	face.position = -at

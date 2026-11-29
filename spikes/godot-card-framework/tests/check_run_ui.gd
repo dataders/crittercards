@@ -18,7 +18,7 @@ func _check_ui() -> void:
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.action_requested.connect(func(id: String, values: Dictionary) -> void: actions.append([id, values]))
 	var hud := {
-		"level": 3, "act": 1, "gold": 24,
+		"level": 3.0, "act": "The Drowned Canopy", "gold": 24.0,
 		"players": [{"name": "Hudson", "hp": 12, "max_hp": 28, "statuses": [{"label": "Strength 4", "detail": "+4 damage per hit."}]}],
 	}
 	var card := {"id": "strike", "name": "Strike", "cost": "1", "text": "Deal 6 damage.", "type": "attack"}
@@ -32,6 +32,8 @@ func _check_ui() -> void:
 	ui.render(model)
 	await process_frame
 	_expect(ui._hud.visible and ui._scene.visible, "Vitals and options are visible during level-up")
+
+	_expect(ui._hud.size.y <= 80, "The HUD stays compact with a long act name and numeric JSON values")
 	var focus := root.gui_get_focus_owner()
 	_expect(is_instance_valid(focus), "A choice screen receives keyboard focus")
 	var face: Control = _action(ui, "cardId-strike")

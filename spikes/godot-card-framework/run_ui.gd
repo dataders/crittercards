@@ -78,7 +78,7 @@ func render(model: Dictionary) -> void:
 		_scene.visible = not next_screen.is_empty()
 		if _scene.visible:
 			_render_scene(model, old_values)
-	var recovery := _private_recovery_field(model) if next_screen == "combat" else {}
+	var recovery := _private_recovery_field(model)
 	var code := str(recovery.get("value", ""))
 	if not code.is_empty() and (_modal_kind != "recovery" or code != _recovery_code):
 		_open_recovery(recovery)
@@ -117,13 +117,18 @@ func _render_hud(model: Dictionary) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_hud.add_child(_inset(row, 12, 4))
-	var level := str(model.get("level", ""))
+	var level := str(int(model.level)) if model.has("level") else ""
 	if not level.is_empty():
-		var region := _label("Act %s\nTrail %s" % [model.get("act", 1), level], 14, GOLD)
+		var act := str(model.get("act", ""))
+		var region := _label("%s\nTrail %s" % [act, level] if not act.is_empty() else "Trail " + level, 14, GOLD)
+		region.autowrap_mode = TextServer.AUTOWRAP_OFF
 		region.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(region)
 	for player: Dictionary in model.get("players", []):
-		var vitals := _button(str(player.get("name", "Player")), "status-" + str(row.get_child_count()))
+		var name_and_level := str(player.get("name", "Player"))
+		if player.has("level"):
+			name_and_level += " · Lv " + str(int(player.level))
+		var vitals := _button(name_and_level, "status-" + str(row.get_child_count()))
 		var hp := int(player.get("hp", 0))
 		var max_hp := maxi(int(player.get("max_hp", 1)), 1)
 		vitals.text += "\n%d / %d HP" % [hp, max_hp]
@@ -141,7 +146,8 @@ func _render_hud(model: Dictionary) -> void:
 		vitals.pressed.connect(_show_status.bind(str(player.get("name", "Player")), hp, max_hp, statuses))
 		row.add_child(vitals)
 	if model.has("gold"):
-		var gold := _label("%s gold" % model.gold, 15, GOLD)
+		var gold := _label("%d gold" % int(model.gold), 15, GOLD)
+		gold.autowrap_mode = TextServer.AUTOWRAP_OFF
 		gold.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(gold)
 	if model.get("menu_available", false):
@@ -163,8 +169,21 @@ func _render_scene(model: Dictionary, old_values: Dictionary) -> void:
 	var layout := VBoxContainer.new()
 	layout.add_theme_constant_override("separation", 5)
 	_scene.add_child(_inset(layout, 18, 10))
+	var heading := HBoxContainer.new()
+	layout.add_child(heading)
+	var portrait := str(model.get("portrait", ""))
+	var portrait_path := "res://assets/%s.webp" % portrait
+	if not portrait.is_empty() and ResourceLoader.exists(portrait_path):
+		var image := TextureRect.new()
+		image.texture = load(portrait_path)
+		image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		image.custom_minimum_size = Vector2(56, 56)
+		heading.add_child(image)
 	var title := _label(str(model.get("title", "")), 29, GOLD)
-	layout.add_child(title)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	heading.add_child(title)
 	for note_key in ["subtitle", "status"]:
 		var note := str(model.get(note_key, ""))
 		if not note.is_empty():
@@ -180,7 +199,8 @@ func _render_scene(model: Dictionary, old_values: Dictionary) -> void:
 	scroll.add_child(body)
 	var pending := bool(model.get("pending", false))
 	for field: Dictionary in model.get("fields", []):
-		_render_field(body, field, old_values)
+		if str(field.get("id", "")) != "privateCode":
+			_render_field(body, field, old_values)
 	for group: Dictionary in model.get("groups", []):
 		_render_group(body, group, pending)
 
@@ -354,7 +374,7 @@ func _submit(id: String) -> void:
 
 func _private_recovery_field(model: Dictionary) -> Dictionary:
 	for field: Dictionary in model.get("fields", []):
-		if field.get("readonly", false) and field.get("multiline", false):
+		if field.get("id", "") == "privateCode" and field.get("readonly", false):
 			return field
 	return {}
 

@@ -68,7 +68,7 @@ function runHud(state, seat) {
     players: state.players.map((player) => ({
       name: player.id === seat && state.players.length > 1 ? `You · ${name(player.critterId)}` : name(player.critterId),
       hp: player.hp, max_hp: player.maxHp, gold: state.gold, level: player.level, xp: levelXp(state, player.id),
-      statuses: state.phase === 'combat' ? statusEffects(player) : [],
+      statuses: statusEffects(state.phase === 'combat' ? player : { attackBonus: player.attackBonus }),
     })),
   };
 }
@@ -169,7 +169,7 @@ function rewardChoices(state, seat, recruits, selections) {
       const remaining = limit ? limit - player.perks.filter((perk) => perk === id).length : null;
       return choice(id, name, [description, remaining === null ? '' : `${remaining} picks remaining this run.`].filter(Boolean).join(' '));
     })], { value: selections.perkId ?? '' }));
-  if (offers.length) fields.push(field('cardId', 'Card reward', [choice('', 'Choose a card or skip'), choice('skip', 'Skip card'), ...offers.map((id) =>
+  if (offers.length) fields.push(field('cardId', 'Choose a card', [choice('skip', 'Skip card'), ...offers.map((id) =>
     choice(id, CARDS[id].name + (id === featured ? ' · Featured' : ''), '', { card: cardDetails(state, seat, id) }))],
     { value: selections.cardId ?? '' }));
   if (state.hardReward) fields.push(field('hardPerkId', 'Hard route perk',
@@ -268,16 +268,16 @@ export function buildRunUI(state, {
 } = {}) {
   if (!state) return null;
   const screen = state.phase;
+  const hud = { ...runHud(state, seat), menu_available: true, recovery_available: Boolean(recoveryCode) };
   const model = {
     screen, key: `${state.runId}:${state.encounter}:${screen}`, title: 'Crittercards', subtitle: '',
-    status, pending, hud: runHud(state, seat), groups: [], fields: [],
-    log: [...(state.log ?? [])].reverse(), menu_available: true, recovery_available: Boolean(recoveryCode),
+    status, pending, hud, groups: [], fields: [],
+    log: [...(state.log ?? [])].reverse(),
   };
   if (screen === 'route') {
     const { actIndex, level } = campaignPosition(state.encounter, state.shortCampaign);
     model.title = `${ACTS[actIndex].name} · Level ${level}`;
-    model.subtitle = seat === 0 ? 'Choose one option for this level.' : 'Player 1 chooses the next route.';
-    model.detail = regularLevelProgress(state);
+    model.subtitle = [seat === 0 ? 'Choose one option for this level.' : 'Player 1 chooses the next route.', regularLevelProgress(state)].join(' ');
     model.groups = routeGroups(state, seat);
   } else if (screen === 'camp' || screen === 'shop') {
     model.title = screen === 'shop' ? MERCHANTS[state.encounter].name : 'Campfire';
@@ -306,7 +306,7 @@ export function buildRunUI(state, {
   } else if (screen === 'combat') {
     model.title = state.duel ? '1v1 Duel' : campaignBattleTitle(state, getEncounter(state).name);
   }
-  if (model.recovery_available && recoveryOpen) {
+  if (hud.recovery_available && recoveryOpen) {
     model.fields.push({ id: 'privateCode', label: 'Private room recovery code', value: recoveryCode,
       multiline: true, readonly: true, group: 'Room recovery',
       description: 'Keep this code private. Save the latest copy to restore the room after a restart.' });

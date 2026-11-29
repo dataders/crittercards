@@ -483,7 +483,7 @@ func _render_incoming(incoming: Variant) -> void:
 	if not incoming is Dictionary:
 		return
 	labels.incoming.show()
-	labels.incoming.text = "End turn → %d HP loss" % int(incoming.hpLoss)
+	labels.incoming.text = "End turn · %d HP loss" % int(incoming.hpLoss)
 	labels.incoming.tooltip_text = "%d incoming damage after effects and matchups. Current Block absorbs %d." % [int(incoming.incoming), int(incoming.blocked)]
 
 

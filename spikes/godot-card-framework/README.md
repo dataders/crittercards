@@ -1,6 +1,6 @@
 # Crittercards Godot preview
 
-The second client is available at `/godot`. Godot renders live combat, including the player, rival targets and intents, and the hand, draw, and discard piles. The surrounding web controls handle rooms, routes, camps, merchants, and rewards.
+The main game and `/godot` render active campaign screens in Godot, including routes, camps, merchants, rewards, and combat. The persistent run bar shows trail progress, health, status, and gold. The browser still provides setup, matchmaking, and the menu. Use **Browser game controls** from the menu for the browser interface.
 
 The preview calls the existing JavaScript combat engine directly in solo and uses the existing room API in co-op. The Node server is authoritative for both clients in a room. The classic web client can play alongside the Godot client using the same room code. Godot solo autosaves are separate from classic solo saves. Mutation unlocks and equipped skins use the same browser collection in both clients.
 
@@ -24,6 +24,8 @@ A separate fixed-data native combat scene remains available as a framework smoke
 
 ```sh
 godot --headless --path spikes/godot-card-framework --script smoke.gd
+godot --headless --path spikes/godot-card-framework --script tests/check_run_ui.gd
+godot --headless --path spikes/godot-card-framework --script tests/smoke_combat_ui.gd
 ```
 
-The preview has been exercised in desktop and emulated phone Chrome. Physical-device performance and a full Godot campaign remain to be tested.
+The [card art credits](../../godot-preview/licenses/card-art.txt) record the original symbols and their license. Keep the Godot web export in the same PR as changes to native controls.
