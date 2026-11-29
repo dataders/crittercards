@@ -64,6 +64,10 @@ test('Godot preview serves a same-origin launcher and cacheable WebAssembly', as
   const shell = await request('/godot-preview/');
   assert.equal(shell.status, 200);
   assert.match(shell.body.toString(), /index\.wasm/);
+  const pack = await request('/godot-preview/index.pck', 'HEAD');
+  assert.equal(pack.status, 200);
+  const configuredPackSize = Number(shell.body.toString().match(/"index\.pck":(\d+)/)?.[1]);
+  assert.equal(configuredPackSize, pack.headers['Content-Length']);
   const cardArtCredits = await request('/godot-preview/licenses/card-art.txt');
   assert.equal(cardArtCredits.status, 200);
   assert.match(cardArtCredits.body.toString(), /Game-icons\.net.*Creative Commons Attribution 3\.0/);
