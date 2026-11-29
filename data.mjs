@@ -949,10 +949,18 @@ export const TRAIL = [...openingTrail, ...laterActs.flatMap((act, index) => late
   }).map((routes, encounter) => routes.map((route) => ({
     ...route,
     goldPerEnemy: encounter >= 7 ? route.goldPerEnemy / 2 : route.goldPerEnemy,
-  }))).map(([standard, hard, ...trials]) => [
+  }))).map(([standard, hard, ...trials], encounter) => [
     standard,
     hard,
     { id: 'mystery', name: 'Mystery', difficulty: 'Mystery', enemies: [] },
+    ...(encounter === 0 ? [{
+      ...standard, id: 'woodland-spar', name: 'Woodland Spar',
+      subtitle: 'A fox and a hare take on challengers at the edge of the woods.',
+      enemies: [
+        { name: 'Ember', animal: 'fox', hp: 26, moves: [['attack', 8], ['guard', 7]] },
+        { name: 'Pip', animal: 'hare', hp: 24, moves: [['guard', 6], ['attack', 8]] },
+      ],
+    }] : []),
     ...trials,
     {
       ...hard, id: 'mystery-ambush', name: 'Mystery ambush',

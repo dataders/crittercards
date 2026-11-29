@@ -622,12 +622,16 @@ function resolveCardEffect(state, player, card, target, attackerId, reportDamage
     const multiplier = matchup(CRITTERS[attackerId].type, CRITTERS[enemy.animal].type);
     const typed = typedDamage(damage, CRITTERS[attackerId].type, CRITTERS[enemy.animal].type);
     const warded = briarHealer(state, enemy);
+    let blocked = 0;
     const dealt = hit(enemy, warded ? Math.floor(typed / 2) : typed, card.pierce,
-      reportDamage && ((_unit, _damage, blocked, hpLoss) => reportDamage(target, blocked, hpLoss)));
+      (_unit, _damage, absorbed, hpLoss) => {
+        blocked = absorbed;
+        reportDamage?.(target, absorbed, hpLoss);
+      });
     state.lastAttacker = player.id;
     state.lastTarget = target;
     state.bondTriggered ||= bond;
-    log(state, `${enemy.name} takes ${dealt} damage${bond ? ' with a Bond Strike' : ''}${multiplier > 1 ? ' (super effective)' : multiplier < 1 ? ' (resisted)' : ''}${warded ? ' with Briar Ward' : ''}.`);
+    log(state, `${enemy.name} takes ${dealt} damage${blocked ? ` · ${blocked} blocked` : ''}${bond ? ' with a Bond Strike' : ''}${multiplier > 1 ? ' (super effective)' : multiplier < 1 ? ' (resisted)' : ''}${warded ? ' with Briar Ward' : ''}.`);
     if (bond && !state.bondWardUsed) {
       state.bondWardUsed = true;
       const ward = HARD_PERKS.bondWard.block * state.players.filter((member) => member.hardPerk === 'bondWard').length;
@@ -643,14 +647,26 @@ function resolveCardEffect(state, player, card, target, attackerId, reportDamage
       if (!state.duel) defeatEnemy(state, enemy, player.id);
     }
   }
-  if (card.poison && enemy.hp > 0) enemy.poison = (enemy.poison ?? 0) + card.poison;
-  if (card.mark && enemy.hp > 0) enemy.marked = true;
   if (card.strength) player.strength += card.strength;
   if (card.frailStrength && enemy.frail) player.strength += card.frailStrength;
-  if (card.vulnerable && enemy.hp > 0) enemy.vulnerable += card.vulnerable;
-  if (card.frail && enemy.hp > 0) enemy.frail += card.frail;
-  if (card.block) gainBlock(player, card.block);
-  if (card.allyBlock && ally.hp > 0) gainBlock(ally, card.allyBlock);
+  if (enemy?.hp > 0) {
+    const applied = [];
+    for (const [effect, label] of [['poison', 'Poison'], ['vulnerable', 'Vulnerable'], ['frail', 'Frail']]) {
+      if (!card[effect]) continue;
+      enemy[effect] = (enemy[effect] ?? 0) + card[effect];
+      applied.push(`${card[effect]} ${label}`);
+    }
+    if (card.mark) {
+      enemy.marked = true;
+      applied.push('Marked');
+    }
+    if (applied.length) log(state, `${enemy.name} gains ${applied.join(', ')}.`);
+  }
+  for (const [unit, amount] of [[player, card.block], [ally, card.allyBlock]]) {
+    if (!amount || unit.hp <= 0) continue;
+    const gained = gainBlock(unit, amount);
+    log(state, `${critterName(unit)} gains ${gained} Block.`);
+  }
   if (energy) {
     player.energy += energy;
     log(state, `${critterName(player)} gains ${energy} energy.`);
@@ -671,8 +687,13 @@ function enemyAttack(state, enemy, player, amount, reportHit) {
   const attacker = CRITTERS[enemy.animal].type;
   const defender = CRITTERS[player.critterId].type;
   const multiplier = matchup(attacker, defender);
-  const dealt = hit(player, typedDamage(amount, attacker, defender), false, reportHit);
-  log(state, `${enemy.name} deals ${dealt} damage to ${critterName(player)}${multiplier > 1 ? ' (super effective)' : multiplier < 1 ? ' (resisted)' : ''}.`);
+  let blocked = 0;
+  const dealt = hit(player, typedDamage(amount, attacker, defender), false,
+    (seat, incoming, absorbed, hpLoss) => {
+      blocked = absorbed;
+      reportHit?.(seat, incoming, absorbed, hpLoss);
+    });
+  log(state, `${enemy.name} deals ${dealt} damage to ${critterName(player)}${blocked ? ` · ${blocked} blocked` : ''}${multiplier > 1 ? ' (super effective)' : multiplier < 1 ? ' (resisted)' : ''}.`);
   if (player.hp === 0) log(state, `${critterName(player)} is down.`);
 }
 
