@@ -514,8 +514,10 @@ function advanceDuelClock(room, now) {
     state.turnDeadline += reconnectGrace;
     state.reconnectUntil = state.turnDeadline;
   } else {
-    room.state = applyAction(state, { type: 'surrender', player: seat });
-    room.state.duelEnd = 'timeout';
+    room.state = applyAction(state, { type: 'endTurn', player: seat });
+    const name = CRITTERS[state.players[seat].critterId].name;
+    room.state.log = [`${name} ran out of time. Their turn ended.`, ...room.state.log.slice(0, 11)];
+    updateDuelClock(room, state, now);
   }
   room.revision += 1;
   room.updatedAt = now;
