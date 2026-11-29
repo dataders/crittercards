@@ -755,6 +755,17 @@ body:not([data-battle-area])::before {
 .series-recap li span { display: block; }
 .duel-breakdown { display: grid; gap: .65rem; margin-block: .5rem; }
 .duel-breakdown p { margin: .2rem 0; }
+.daily-personal-best {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem 1.5rem;
+  padding: .7rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--panel);
+}
+.daily-personal-best div { display: grid; gap: .15rem; }
+.daily-personal-best span, .daily-personal-best small { color: var(--muted); }
 .godot-battle-log {
   position: relative;
   margin: .15rem .25rem;

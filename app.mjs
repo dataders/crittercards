@@ -7,7 +7,7 @@ import {
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
 import { deckLibrary, describeCard, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection } from './data.mjs';
-import { soloGoals, soloProgressKey, updateSoloProgress } from './solo-progress.mjs';
+import { dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
@@ -522,6 +522,7 @@ function trailMap(state) {
       </div>
       ${purse(state)}
     </section>
+    ${state.daily ? dailyPersonalBest(state) : ''}
     ${progress(state)}
     ${recruitment()}
     <section class="trail-xp" aria-label="Level progress">
@@ -962,8 +963,23 @@ function refreshDuelClock() {
 }
 
 function dailySummary(state) {
-  const cleared = state.phase === 'victory' ? TRAIL.length : state.encounter;
+  const cleared = dailyLevelsCleared(state);
   return `Crittercards Daily · ${state.daily} UTC · ${CRITTERS[state.players[0].critterId].name} · ${cleared}/${TRAIL.length} levels cleared`;
+}
+
+function recordDailyBest(state) {
+  const previous = readStorage(localStorage, dailyBestKey, null);
+  const best = updateDailyBest(previous, state);
+  return best === previous || writeStorage(localStorage, dailyBestKey, best);
+}
+
+function dailyPersonalBest(state) {
+  const best = updateDailyBest(readStorage(localStorage, dailyBestKey, null), state);
+  return `<section class="daily-personal-best" aria-label="Daily Challenge progress">
+    <div><span>Today’s run</span><strong>${dailyLevelsCleared(state)} / ${TRAIL.length} levels cleared</strong></div>
+    <div><span>Personal best</span><strong>${best ? `${best.levels} / ${TRAIL.length} levels cleared` : 'No score yet'}</strong>
+      ${best ? `<small>${escape(best.date)} UTC</small>` : ''}</div>
+  </section>`;
 }
 
 function renderDailyBoard(board) {
@@ -1062,6 +1078,7 @@ function conclusion(state) {
   }
   if (state.daily) return `<section class="end-panel">
     <h1>Daily challenge complete</h1><p>${escape(dailySummary(state))}</p>
+    ${dailyPersonalBest(state)}
     ${!Array.isArray(state.dailyActions) ? '<p>Start a new daily run to post a verified score.</p>' : ''}
     <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Daily leaderboard', 'daily-board')}${!Array.isArray(state.dailyActions) ? button('Start a verified run', 'daily-restart') : ''}${button('Back to title', 'home')}</div>
   </section>`;
@@ -1455,7 +1472,8 @@ function acceptState(state, previous) {
   if (state?.encounter !== previous?.encounter) ui.newCards = [];
   if (state?.duel) return;
   if (state?.daily) {
-    if (!writeStorage(localStorage, dailyKey, state)) ui.error = 'Could not save the daily challenge.';
+    const saved = writeStorage(localStorage, dailyKey, state);
+    if (!recordDailyBest(state) || !saved) ui.error = 'Could not save the daily challenge.';
     return;
   }
   updateRecruitProgress(state);
@@ -2111,6 +2129,7 @@ document.addEventListener('click', async (event) => {
   if ((action === 'daily' && !state || action === 'daily-restart' && state?.daily) && !ui.room) {
     const date = new Date().toISOString().slice(0, 10);
     const saved = readStorage(localStorage, dailyKey, null);
+    recordDailyBest(saved);
     godotAutosave = false;
     ui.mode = 'solo';
     if (action === 'daily' && saved?.daily === date) ui.run = saved;
