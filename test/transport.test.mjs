@@ -62,26 +62,6 @@ for (const [description, changed, retry] of [
   });
 }
 
-test('an unchanged conditional poll clears a temporary connection error', { timeout: 5000 }, async (t) => {
-  const snapshot = { code: 'ROOM', seat: 1, revision: 12, state };
-  const tag = 'W/"ROOM:1:12"';
-  const validators = [];
-  t.mock.method(globalThis, 'fetch', async (_url, { headers }) => {
-    validators.push(headers['If-None-Match']);
-    if (validators.length <= 2) return Response.json(snapshot, { headers: { ETag: tag } });
-    if (validators.length === 3) return Response.json({ message: 'Temporarily unavailable' }, { status: 503 });
-    return new Response(null, { status: 304, headers: { ETag: tag } });
-  });
-  const errors = [];
-  const room = await resumeRoom('ROOM', 'test-seat');
-  const recovered = await new Promise((resolve) => {
-    t.after(room.watch(resolve, (error) => errors.push(error.status)));
-  });
-  assert.deepEqual(validators, [undefined, undefined, tag, tag]);
-  assert.deepEqual(errors, [503]);
-  assert.deepEqual(recovered, snapshot);
-});
-
 test('a watching seat adopts the restored revision and ignores a delayed action reply', { timeout: 5000 }, async (t) => {
   const original = { code: 'ROOM', seat: 1, instanceId: 'original', revision: 13, state };
   const restored = { ...original, instanceId: 'restored', revision: 11, state: { phase: 'route' } };
@@ -124,4 +104,24 @@ test('a stale setup action is never retried after switching room instances', asy
   assert.deepEqual(actions, [{ revision: 12, instanceId: 'original', action }]);
   assert.equal(room.instanceId, 'restored');
   assert.equal(room.revision, 13);
+});
+
+test('an unchanged conditional poll clears a temporary connection error', { timeout: 5000 }, async (t) => {
+  const snapshot = { code: 'ROOM', seat: 1, revision: 12, state };
+  const tag = 'W/"ROOM:1:12"';
+  const validators = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { headers }) => {
+    validators.push(headers['If-None-Match']);
+    if (validators.length <= 2) return Response.json(snapshot, { headers: { ETag: tag } });
+    if (validators.length === 3) return Response.json({ message: 'Temporarily unavailable' }, { status: 503 });
+    return new Response(null, { status: 304, headers: { ETag: tag } });
+  });
+  const errors = [];
+  const room = await resumeRoom('ROOM', 'test-seat');
+  const recovered = await new Promise((resolve) => {
+    t.after(room.watch(resolve, (error) => errors.push(error.status)));
+  });
+  assert.deepEqual(validators, [undefined, undefined, tag, tag]);
+  assert.deepEqual(errors, [503]);
+  assert.deepEqual(recovered, snapshot);
 });
