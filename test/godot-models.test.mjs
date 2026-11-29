@@ -21,6 +21,29 @@ test('native route choices label alternatives, preserve regular-win progress, an
   assert.equal(buildRunUI(state, { status: 'Checking connection' }).key, host.key);
 });
 
+test('native route previews show each rival and the chosen familiar and companion matchups', () => {
+  const state = createRun(['tita'], 42, undefined, ['fox'], { shortCampaign: true });
+  const options = buildRunUI(state).groups[0].options;
+  assert.equal(options.length, 4);
+  const tollGate = options.find(({ id }) => id === 'route:steady').route;
+  assert.equal(tollGate.kind, 'Normal');
+  assert.equal(tollGate.gold, 16);
+  assert.equal(tollGate.reward, 'Card draft');
+  const battle = applyAction(state, { type: 'route', player: 0, routeId: 'steady' });
+  assert.deepEqual(tollGate.rivals.map(({ animal, hp, block }) => [animal, hp, block]),
+    battle.enemies.map(({ animal, hp, block }) => [animal, hp, block]));
+  const ironhide = tollGate.rivals[0];
+  assert.equal(ironhide.name, 'Ironhide');
+  assert.equal(ironhide.animal, 'badger');
+  assert.equal(ironhide.element, 'Stone');
+  assert.deepEqual(ironhide.matchups.map(({ label, multiplier }) => [label, multiplier]), [
+    ['Tito +50%', 1.5], ['Ember -25%', 0.75],
+  ]);
+  const mystery = options.find(({ id }) => id === 'route:mystery');
+  assert.deepEqual(mystery.route.rivals, []);
+  assert.match(mystery.description, /Rivals are hidden/);
+});
+
 test('native combat and inspection expose the same face and authoritative forecast for a targeted move', () => {
   const state = applyAction(run(), { type: 'route', player: 0, routeId: 'steady' });
   const player = state.players[0];
