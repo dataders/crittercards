@@ -387,8 +387,8 @@ export const MARK_DAMAGE = 3;
 export const FRAIL_BLOCK_LOSS = 3;
 
 export const COMBAT_TERMS = {
-  block: { label: 'Block', text: 'Absorbs incoming damage before HP.' },
-  strength: { label: 'Strength', text: 'Adds damage to every attack this fight.' },
+  block: { label: 'Block', text: 'Block absorbs incoming damage before HP.' },
+  strength: { label: 'Strength', text: 'Each point adds 1 damage to every hit this fight, including each hit of an X-cost attack.' },
   vulnerable: { label: 'Vulnerable', text: 'The next hit deals 50% more damage and uses one stack.' },
   frail: { label: 'Frail', text: `The next time this unit gains Block, it gains ${FRAIL_BLOCK_LOSS} less Block and uses one stack.` },
   poison: { label: 'Poison', text: 'Lose 1 HP per Poison stack before acting, then lose one stack. Poison bypasses Block.' },
@@ -396,10 +396,10 @@ export const COMBAT_TERMS = {
   exhaust: { label: 'Exhaust', text: 'The card leaves combat when played and returns for the next fight.' },
 };
 
-export function describeCard(card, attackBonus, { compact = false, solo = false } = {}) {
+export function describeCard(card, attackBonus = 0, { compact = false, solo = false } = {}) {
   const sentences = [];
-  if (card.stealBlock) sentences.push(`Steal up to ${card.stealBlock} Block.`);
-  if (card.damage) sentences.push(`Deal ${card.damage + attackBonus} damage${card.pierce ? ', ignoring Block' : ''}.`);
+  if (card.stealBlock) sentences.push(`Steal up to ${card.stealBlock} current Block before hitting.`);
+  if (card.damage) sentences.push(`Deal ${card.damage + attackBonus} damage${card.cost === 'X' ? ' per hit' : ''}${card.pierce ? ', ignoring Block' : ''}.`);
   if (card.poisonDamageCap) sentences.push(`+2 damage per Poison on the target, up to +${card.poisonDamageCap}.`);
   if (card.spendReserve) sentences.push(`Spend up to ${card.spendReserve} energy saved for next turn. Deal 5 extra damage per energy spent.`);
   if (card.markedBonus) sentences.push(`Deal ${card.markedBonus} extra damage to Marked rivals.`);
@@ -407,16 +407,14 @@ export function describeCard(card, attackBonus, { compact = false, solo = false 
   if (card.vulnerableBonus) sentences.push(`Against Vulnerable rivals, deal ${card.vulnerableBonus} more damage${card.vulnerableBlock ? ` and gain ${card.vulnerableBlock} Block` : ''}.`);
   if (card.frailStrength) sentences.push(`Gain ${card.frailStrength} Strength if the rival is Frail.`);
   if (card.woundedBonus) sentences.push(`Deal +${card.woundedBonus} damage to targets at half HP or below.`);
-  if (card.block || (solo && card.allyBlock)) {
-    const extra = solo && card.block && card.allyBlock ? `, then ${card.allyBlock} more` : '';
-    sentences.push(`Gain ${card.block || card.allyBlock} Block${extra}.`);
-  }
+  const selfBlock = (card.block ?? 0) + (solo ? (card.allyBlock ?? 0) : 0);
+  if (selfBlock) sentences.push(`Gain ${selfBlock} Block.`);
   if (!solo && card.allyBlock) sentences.push(`Give your ally ${card.allyBlock} Block.`);
   if (card.poison) sentences.push(`Apply ${card.poison} Poison.${compact ? '' : ' ' + COMBAT_TERMS.poison.text}`);
   const selfHeal = (card.heal ?? 0) + (solo ? (card.allyHeal ?? 0) : 0);
   if (card.guardedHeal) sentences.push(`If you already had Block, heal for ${card.guardedHeal}.`);
-  if (selfHeal) sentences.push(`Heal for ${selfHeal}.`);
-  if (!solo && card.allyHeal) sentences.push(`Heal your ally for ${card.allyHeal}.`);
+  if (selfHeal) sentences.push(`Restore ${selfHeal} HP.`);
+  if (!solo && card.allyHeal) sentences.push(`Restore ${card.allyHeal} HP to your ally.`);
   if (card.energy) sentences.push(`Gain ${card.energy} energy this turn.`);
   if (card.nextEnergy) sentences.push(`Gain ${card.nextEnergy} energy next turn.`);
   if (card.emptyEnergy) sentences.push(`If you have no energy, gain ${card.emptyEnergy} energy this turn.`);
@@ -432,9 +430,14 @@ export function describeCard(card, attackBonus, { compact = false, solo = false 
   if (card.frail) sentences.push(`Apply ${card.frail > 1 ? card.frail + ' ' : ''}Frail.${compact ? '' : ' ' + COMBAT_TERMS.frail.text}`);
   if (card.openingDrawDenominator) sentences.push(`1 in ${card.openingDrawDenominator} chance to draw in round 1. Otherwise, draw in round ${card.drawRound}.`);
   if (card.exhaust) sentences.push(compact ? 'Exhaust.' : COMBAT_TERMS.exhaust.text);
-  const effect = sentences.join(' ');
-  if (card.cost !== 'X') return effect;
-  return `${compact ? 'Repeat per energy spent.' : 'Spend all remaining energy and repeat for each energy spent.'} ${effect}${card.damage ? ' Extra hits move to the next rival.' : ''}`;
+  if (card.cost === 'X') {
+    sentences.unshift(compact ? 'Repeat per energy spent.' : 'Spend all remaining energy and repeat for each energy spent.');
+    if (card.target === 'enemy') sentences.push('If the target falls, repeat on the next living rival.');
+  }
+  if (!compact && (selfBlock || card.allyBlock || card.stealBlock || card.vulnerableBlock)) {
+    sentences.push(COMBAT_TERMS.block.text);
+  }
+  return sentences.join(' ');
 }
 
 export const COMPANION_ABILITIES = {

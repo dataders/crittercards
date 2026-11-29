@@ -1,5 +1,15 @@
 extends "res://battle.gd"
 
+const RunUI = preload("res://run_ui.gd")
+const CardFace = preload("res://card_face.gd")
+const IntentIcon = preload("res://intent_icon.gd")
+const UnitVitals = preload("res://unit_vitals.gd")
+const INSPECTION_TITLES := {
+	"draw": "Draw pile",
+	"discard": "Discard pile",
+	"deck": "Run deck",
+}
+
 const SKIN_COLORS := {
 	"gold": Color("#ffd48a"),
 	"diamond": Color("#b4edff"),
@@ -13,16 +23,18 @@ const AREA_ART := [
 	preload("res://assets/drowned-canopy-battle.webp"),
 	preload("res://assets/thorn-court-battle.webp"),
 ]
-const SHIELD_POINTS := [Vector2(0, 1), Vector2(10, 1), Vector2(9, 7), Vector2(5, 11), Vector2(1, 7)]
-const SWORD_POINTS := [Vector2(10, 0), Vector2(10, 3), Vector2(5, 8), Vector2(6, 9),
-	Vector2(5, 10), Vector2(3, 8), Vector2(1, 10), Vector2(0, 9), Vector2(2, 7),
-	Vector2(0, 5), Vector2(1, 4), Vector2(2, 5), Vector2(7, 0)]
-
 var bridge: JavaScriptObject
 var callback: JavaScriptObject
-var rivals := GridContainer.new()
+var rivals := HBoxContainer.new()
+var run_ui := RunUI.new()
+var inspections: Dictionary = {}
+var battle_items: Array[CanvasItem] = []
+var player_drop := Control.new()
+var companion_sprite: TextureRect
+var preview_face := CardFace.new()
+var preview_source: Control
 var potion_row := HBoxContainer.new()
-var player_vitals: HBoxContainer
+var player_vitals := UnitVitals.new()
 var last_rivals: Array = []
 var last_potions: Array = []
 var has_combat := false
@@ -40,9 +52,14 @@ var preview_title := Label.new()
 var preview_text := Label.new()
 var preview_close := Button.new()
 var held_index := -1
-var held_potion := false
+var held_kind := ""
+var companion_entry: Dictionary = {}
 var hold_start := Vector2.ZERO
 var hold_cancelled := false
+var held_card: Dictionary = {}
+var touch_drag_preview: Control
+var highlighted_drop: Control
+var touch_hand_tween: Tween
 
 
 func _ready() -> void:
@@ -54,6 +71,12 @@ func _ready() -> void:
 	if bridge == null:
 		get_tree().change_scene_to_file.call_deferred("res://battle.tscn")
 		return
+	_mount_battle()
+	callback = JavaScriptBridge.create_callback(_receive)
+	bridge.attachView(callback)
+
+
+func _mount_battle() -> void:
 	_setup_scene()
 	for key in ["draft", "skip", "restart", "target"]:
 		buttons[key].hide()
@@ -65,6 +88,19 @@ func _ready() -> void:
 	discard.stack_display_gap = draw_pile.stack_display_gap
 	_make_label("discard_title", "Discard pile", 17)
 	_make_button("companion", "Companion", _input_action.bind("companion"))
+	_make_button("deck_view", "Deck", _input_action.bind("deck"))
+	_make_label("energy", "", 20)
+	CardFace.style_energy_badge(labels.energy)
+	_make_label("incoming", "", 14)
+	labels.incoming.mouse_filter = Control.MOUSE_FILTER_PASS
+	_make_label("self_drop_hint", "Drop here to play", 15)
+	labels.self_drop_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	labels.title.add_theme_font_size_override("font_size", 24)
+	labels.title.clip_text = true
+	player_drop.mouse_filter = Control.MOUSE_FILTER_PASS
+	player_drop.set_drag_forwarding(Callable(), _can_drop_on_player, _drop_on_player)
+	add_child(player_drop)
+	companion_sprite = _picture(null)
 	for pile in ["draw", "discard"]:
 		_make_button(pile + "_pile", "", _input_action.bind(pile))
 		var area: Button = buttons[pile + "_pile"]
@@ -72,8 +108,7 @@ func _ready() -> void:
 		area.tooltip_text = "Inspect " + pile + " pile"
 		area.accessibility_name = area.tooltip_text
 		area.z_index = 25
-	rivals.add_theme_constant_override("v_separation", 5)
-	rivals.add_theme_constant_override("h_separation", 14)
+	rivals.add_theme_constant_override("separation", 8)
 	potion_row.add_theme_constant_override("separation", 5)
 	potion_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(rivals)
@@ -81,13 +116,19 @@ func _ready() -> void:
 	add_child(touch_cards)
 	touch_cards.hide()
 	_setup_card_preview()
-	player_vitals = _vitals(true)
+	player_vitals.show_health_text = false
 	add_child(player_vitals)
+	battle_items.assign([hudson, companion_sprite, player_drop, player_vitals, rivals, potion_row,
+		labels.title, labels.player, labels.status, labels.energy, labels.incoming, labels.self_drop_hint,
+		buttons.turn, buttons.companion, buttons.draw_pile, buttons.discard_pile, buttons.deck_view])
+	add_child(run_ui)
+	run_ui.z_index = 40
+	run_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	run_ui.action_requested.connect(_on_run_action)
+	run_ui.modal_changed.connect(_on_run_modal_changed)
 	resized.connect(_layout)
 	_layout()
-	callback = JavaScriptBridge.create_callback(_receive)
-	bridge.attachView(callback)
-	buttons.turn.grab_focus()
+	_set_battle_visible()
 
 
 func _layout() -> void:
@@ -95,42 +136,61 @@ func _layout() -> void:
 	if compact_layout:
 		_layout_touch()
 		return
-	rivals.columns = 1
 	var center := size.x / 2.0
 	var floor_y := size.y
-	var arena_y := clampf((floor_y - 620.0) * 0.25 + 86.0, 86.0, 210.0)
-	_place(hudson, Vector2(center * 0.48, arena_y), Vector2(110, 145))
-	_place(labels.player, Vector2(center * 0.48, arena_y + 150), Vector2(260, 36))
-	_place(player_vitals, Vector2(center * 0.48, arena_y + 188), Vector2(185, 22))
-	_place(rivals, Vector2(center * 1.46, arena_y), Vector2(minf(center * 0.97, 390), 160))
-	_place(potion_row, Vector2(center, floor_y - 310), Vector2(minf(size.x - 22, 610), 43))
-	_place(buttons.companion, Vector2(center - 98, floor_y - 62), Vector2(150, 46))
-	_place(buttons.turn, Vector2(center + 82, floor_y - 62), Vector2(150, 46))
-	_place(buttons.draw_pile, Vector2(62, floor_y - 278), Vector2(100, 244))
-	_place(buttons.discard_pile, Vector2(size.x - 62, floor_y - 278), Vector2(100, 244))
+	var arena_y := clampf((floor_y - 620.0) * 0.25 + 112.0, 112.0, 242.0)
+	var player_x := size.x * 0.18
+	var player_width := minf(size.x * 0.31, 285.0)
+	var rival_width := minf(size.x * 0.63, 768.0)
+	_place(labels.title, Vector2(center, 70), Vector2(size.x - 220, 40))
+	_place(buttons.deck_view, Vector2(56, 70), Vector2(88, 40))
+	_place(hudson, Vector2(player_x, arena_y + 27), Vector2(115, 92))
+	_place(companion_sprite, Vector2(player_x + 55, arena_y + 75), Vector2(50, 46))
+	_place(player_drop, Vector2(player_x, arena_y + 20), Vector2(player_width, 148))
+	_place(labels.self_drop_hint, Vector2(player_x, arena_y), Vector2(player_width, 22))
+	_place(labels.player, Vector2(player_x, arena_y + 119), Vector2(player_width, 26))
+	_place(player_vitals, Vector2(player_x, arena_y + 148), Vector2(player_width, 20))
+	_place(labels.incoming, Vector2(player_x, arena_y + 173), Vector2(player_width, 22))
+	_place(rivals, Vector2(size.x * 0.66, arena_y), Vector2(rival_width, 204))
+	_place(potion_row, Vector2(center, floor_y - 289), Vector2(minf(size.x - 24, 590), 43))
+	_place(labels.energy, Vector2(center - 96, floor_y - 243), Vector2(32, 32))
+	_place(labels.status, Vector2(center + 18, floor_y - 243), Vector2(200, 32))
+	_place(buttons.companion, Vector2(center - 117, floor_y - 61), Vector2(minf(size.x * 0.34, 226), 46))
+	_place(buttons.turn, Vector2(center + 89, floor_y - 61), Vector2(150, 46))
+	_place(buttons.draw_pile, Vector2(62, floor_y - 255), Vector2(100, 225))
+	_place(buttons.discard_pile, Vector2(size.x - 62, floor_y - 255), Vector2(100, 225))
 	_place(labels.discard_title, Vector2(size.x - 62, labels.draw_title.position.y), Vector2(110, 25))
+	hand.max_hand_spread = clampf(size.x - 302, 288, 715)
+	hand.update_card_ui()
+
 
 func _layout_touch() -> void:
 	var center := size.x / 2.0
 	var width := size.x - 32.0
-	var footer_y := size.y - 96.0
-	var potion_space := 58.0 if not last_potions.is_empty() else 0.0
-	var hand_height := minf(clampf(size.y * 0.32, 192.0, 350.0), footer_y - 350.0 - potion_space)
-	var hand_top := footer_y - hand_height - 8.0
-	_place(labels.title, Vector2(center, 4), Vector2(width, 43))
-	_place(hudson, Vector2(center - 170, 51), Vector2(62, 75))
-	_place(labels.player, Vector2(center + 14, 48), Vector2(250, 33))
-	_place(player_vitals, Vector2(center + 14, 82), Vector2(215, 25))
-	_place(labels.status, Vector2(center, 107), Vector2(width, 34))
-	_place(rivals, Vector2(center, 143), Vector2(width, 170))
-	rivals.columns = 2 if size.x >= 900.0 and size.x > size.y else 1
-	_place(potion_row, Vector2(center, hand_top - 58), Vector2(width, 54))
+	var footer_y := size.y - 92.0
+	var potion_space := 60.0 if not last_potions.is_empty() else 0.0
+	var hand_top := maxf(333.0 + potion_space, footer_y - minf(360.0, size.y * 0.36))
+	var hand_height := maxf(84.0, footer_y - hand_top - 8.0)
+	_place(labels.title, Vector2(center, 68), Vector2(width - 170, 39))
+	_place(buttons.deck_view, Vector2(56, 68), Vector2(85, 42))
+	_place(hudson, Vector2(79, 105), Vector2(64, 62))
+	_place(companion_sprite, Vector2(109, 134), Vector2(37, 37))
+	_place(player_drop, Vector2(94, 104), Vector2(124, 66))
+	_place(labels.self_drop_hint, Vector2(center, 156), Vector2(160, 21))
+	_place(labels.player, Vector2(center, 108), Vector2(width - 145, 24))
+	_place(player_vitals, Vector2(center, 134), Vector2(minf(width - 190, 260), 22))
+	_place(labels.incoming, Vector2(size.x - 108, 139), Vector2(188, 22))
+	_place(rivals, Vector2(center, 179), Vector2(width, 149))
+	_place(potion_row, Vector2(center, hand_top - 58), Vector2(width, 52))
+	_place(labels.energy, Vector2(center - 95, hand_top - potion_space - 29), Vector2(28, 28))
+	_place(labels.status, Vector2(center + 16, hand_top - potion_space - 29), Vector2(202, 28))
 	_place(touch_cards, Vector2(center, hand_top), Vector2(width, hand_height))
 	_fit_touch_cards()
 	var lane := width / 4.0
 	for index in range(4):
 		var key: String = ["draw_pile", "discard_pile", "companion", "turn"][index]
-		_place(buttons[key], Vector2(16.0 + lane * (index + 0.5), footer_y), Vector2(lane - 6.0, 90))
+		_place(buttons[key], Vector2(16.0 + lane * (index + 0.5), footer_y), Vector2(lane - 6.0, 82))
+
 
 func _set_compact_layout(enabled: bool) -> void:
 	if compact_layout == enabled:
@@ -138,13 +198,10 @@ func _set_compact_layout(enabled: bool) -> void:
 	compact_layout = enabled
 	_cancel_hold()
 	card_preview.hide()
-	touch_cards.visible = enabled
 	for zone in [hand, draw_pile, discard]:
-		zone.visible = not enabled
 		if enabled:
 			zone.clear_cards()
-	for key in ["draw_title", "draw", "discard_title", "discard"]:
-		labels[key].visible = not enabled
+	_set_battle_visible()
 	for key in ["draw_pile", "discard_pile", "companion", "turn"]:
 		buttons[key].add_theme_font_size_override("font_size", 22 if enabled else 16)
 		buttons[key].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if enabled else TextServer.AUTOWRAP_OFF
@@ -156,42 +213,31 @@ func _set_compact_layout(enabled: bool) -> void:
 	last_potions = []
 	_layout()
 
+
 func _render_touch_hand(entries: Array) -> void:
+	if touch_entries.size() != entries.size():
+		if touch_hand_tween and touch_hand_tween.is_valid():
+			touch_hand_tween.kill()
+		touch_cards.modulate.a = 1.0
+		if not reduced_motion:
+			touch_cards.modulate.a = 0.78
+			touch_hand_tween = create_tween()
+			touch_hand_tween.tween_property(touch_cards, "modulate:a", 1.0, 0.16)
 	touch_entries = entries
 	while touch_cards.get_child_count() < entries.size():
-		var card := Button.new()
-		card.autowrap_mode = TextServer.AUTOWRAP_OFF
-		card.clip_text = true
-		card.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		var normal := StyleBoxFlat.new()
-		normal.bg_color = Color("#192d22")
-		normal.border_color = Color("#819783")
-		normal.set_border_width_all(2)
-		normal.set_corner_radius_all(8)
-		normal.content_margin_left = 8
-		normal.content_margin_right = 8
-		normal.content_margin_top = 7
-		normal.content_margin_bottom = 7
-		card.add_theme_stylebox_override("normal", normal)
-		var pressed: StyleBoxFlat = normal.duplicate()
-		pressed.bg_color = Color("#355640")
-		pressed.border_color = Color("#fae0a2")
-		card.add_theme_stylebox_override("hover", pressed)
-		card.add_theme_stylebox_override("pressed", pressed)
-		var disabled_style: StyleBoxFlat = normal.duplicate()
-		disabled_style.bg_color = Color("#25302a")
-		card.add_theme_stylebox_override("disabled", disabled_style)
+		var card := CardFace.new()
 		card.pressed.connect(_input_action.bind("card", touch_cards.get_child_count()))
 		touch_cards.add_child(card)
 	for index in touch_cards.get_child_count():
-		var card: Button = touch_cards.get_child(index)
+		var card: CardFace = touch_cards.get_child(index)
 		card.visible = index < entries.size()
 		if not card.visible:
 			continue
 		var info: Dictionary = entries[index]
-		card.tooltip_text = "%s Energy · %s\n%s" % [info.cost, info.name, info.text]
+		card.show_card(info)
 		card.disabled = not info.enabled
-		card.modulate = Color("#ffdf85") if info.get("selected", false) else Color.WHITE
+		card.modulate = Color("#ffe3a4") if info.get("selected", false) else (Color("#a9b6b8") if card.disabled else Color.WHITE)
+
 
 func _fit_touch_cards() -> void:
 	var count := touch_entries.size()
@@ -199,21 +245,17 @@ func _fit_touch_cards() -> void:
 		return
 	var width := touch_cards.size.x
 	var height := touch_cards.size.y
-	var columns := mini(count, maxi(3, floori(width / 145.0)))
-	if columns == 3 and count > 6:
-		columns = 4
+	var columns := mini(count, maxi(4, floori(width / 145.0)))
+	if columns == 4 and count > 12:
+		columns = 5
 	var rows := ceili(float(count) / columns)
-	var tile_width := (width - (columns - 1) * 8.0) / columns
-	var tile_height := (height - (rows - 1) * 8.0) / rows
-	var description_fits := tile_height >= 125.0 and tile_width >= 140.0
+	var tile := Vector2((width - (columns - 1) * 8.0) / columns, (height - (rows - 1) * 8.0) / rows)
 	for index in count:
-		var card: Button = touch_cards.get_child(index)
-		var info: Dictionary = touch_entries[index]
-		var caption := "%s Energy\n%s" % [info.cost, info.name]
-		card.text = caption + "\n" + info.text if description_fits and info.text.length() <= 24 else caption
-		card.add_theme_font_size_override("font_size", 20 if tile_height >= 78.0 else 17)
-		card.position = Vector2((index % columns) * (tile_width + 8.0), floorf(float(index) / columns) * (tile_height + 8.0))
-		card.size = Vector2(tile_width, tile_height)
+		var card: CardFace = touch_cards.get_child(index)
+		var ratio := minf(tile.x / card.size.x, tile.y / card.size.y)
+		var origin := Vector2(index % columns, floori(float(index) / columns)) * (tile + Vector2(8, 8))
+		card.scale = Vector2.ONE * ratio
+		card.position = origin + (tile - card.size * ratio) / 2.0
 
 
 func _setup_card_preview() -> void:
@@ -248,12 +290,18 @@ func _setup_card_preview() -> void:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		content.add_child(label)
+	var sample := CenterContainer.new()
+	sample.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(sample)
+	sample.add_child(preview_face)
+	preview_face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview_face.focus_mode = Control.FOCUS_NONE
 	preview_title.add_theme_font_size_override("font_size", 31)
 	preview_text.add_theme_font_size_override("font_size", 25)
 	preview_close.text = "Close"
 	preview_close.custom_minimum_size.y = 88
 	preview_close.add_theme_font_size_override("font_size", 24)
-	preview_close.pressed.connect(card_preview.hide)
+	preview_close.pressed.connect(_close_preview)
 	content.add_child(preview_close)
 	card_preview.hide()
 
@@ -261,29 +309,51 @@ func _setup_card_preview() -> void:
 func _show_held_preview() -> void:
 	if held_index < 0 or hold_cancelled:
 		return
-	if held_potion:
-		var potion: Dictionary = last_potions[held_index]
-		preview_title.text = potion.name
-		preview_text.text = potion.text
-	else:
-		var card: Dictionary = touch_entries[held_index]
-		preview_title.text = "%s · %s Energy" % [card.name, card.cost]
-		preview_text.text = card.text
+	var entries := _hold_entries(held_kind)
+	if held_index >= entries.size():
+		return
+	var info: Dictionary = entries[held_index]
+	var is_card := held_kind == "card"
+	if is_card:
+		preview_face.show_card(info)
+	_show_preview(str(info.name), str(info.get("detail", info.get("tooltip", info.text))), is_card, _hold_control(held_kind, held_index))
+
+
+func _show_preview(title: String, detail: String, use_card: bool, origin: Control) -> void:
+	preview_source = origin
+	preview_face.visible = use_card
+	preview_title.text = title
+	preview_text.text = detail
 	preview_panel.custom_minimum_size.x = minf(560.0, size.x - 48.0)
 	card_preview.show()
 	preview_close.grab_focus()
 
 
+func _close_preview() -> void:
+	card_preview.hide()
+	if is_instance_valid(preview_source) and preview_source.is_visible_in_tree():
+		preview_source.grab_focus()
+	preview_source = null
+
+
 func _cancel_hold() -> void:
+	if is_instance_valid(touch_drag_preview):
+		touch_drag_preview.hide()
+		touch_drag_preview.queue_free()
+		touch_drag_preview = null
+		_show_drag_targets({})
+	_set_drop_highlight(null)
 	inspect_timer.stop()
+	held_card = {}
 	held_index = -1
-	held_potion = false
+	held_kind = ""
 	hold_cancelled = false
 
 
-func _start_hold(index: int, position: Vector2, is_potion: bool) -> void:
+func _start_hold(kind: String, index: int, position: Vector2) -> void:
 	held_index = index
-	held_potion = is_potion
+	held_kind = kind
+	held_card = touch_entries[index].duplicate(true) if kind == "card" else {}
 	hold_start = position
 	hold_cancelled = false
 	inspect_timer.start()
@@ -291,81 +361,158 @@ func _start_hold(index: int, position: Vector2, is_potion: bool) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not compact_layout or not has_combat:
+	if not has_combat or run_ui.has_modal():
+		return
+	if not compact_layout:
+		if event is InputEventMouseMotion and get_viewport().gui_is_dragging():
+			_set_drop_highlight(_drop_target_at(event.position, _desktop_drag_info(get_viewport().gui_get_drag_data())))
 		return
 	if event is InputEventMouseMotion and held_index >= 0 and not card_preview.visible:
-		if event.position.distance_to(hold_start) > 20.0:
-			hold_cancelled = true
-			inspect_timer.stop()
+		_move_held_pointer(event.position)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if not event.pressed and held_index >= 0:
-			var index := held_index
-			var is_potion := held_potion
-			var entries := last_potions if is_potion else touch_entries
-			var controls := potion_row if is_potion else touch_cards
-			var tap := not hold_cancelled and not card_preview.visible and index < entries.size()
-			_cancel_hold()
-			get_viewport().set_input_as_handled()
-			if tap and controls.get_child(index).get_global_rect().has_point(event.position) and entries[index].enabled:
-				_input_action("potion" if is_potion else "card", index)
-		elif event.pressed and not card_preview.visible:
-			for index in last_potions.size():
-				if potion_row.get_child(index).get_global_rect().has_point(event.position):
-					_start_hold(index, event.position, true)
-					return
-			for index in touch_entries.size():
-				if touch_cards.get_child(index).get_global_rect().has_point(event.position):
-					_start_hold(index, event.position, false)
-					return
+			_release_held_pointer(event.position)
+		elif event.pressed and held_index < 0 and not card_preview.visible:
+			for kind in ["companion", "potion", "card"]:
+				for index in _hold_entries(kind).size():
+					if _hold_control(kind, index).get_global_rect().has_point(event.position):
+						_start_hold(kind, index, event.position)
+						return
+
+
+func _move_held_pointer(position: Vector2) -> void:
+	if not hold_cancelled and position.distance_to(hold_start) > 20.0:
+		hold_cancelled = true
+		inspect_timer.stop()
+		if _touch_drag_info().is_empty():
+			return
+		var source: CardFace = _hold_control("card", held_index)
+		var dimensions := source.size * source.scale
+		touch_drag_preview = source._make_drag_preview(Vector2(dimensions.x * 0.5, dimensions.y + 12.0))
+		add_child(touch_drag_preview)
+		_show_drag_targets(held_card)
+	if is_instance_valid(touch_drag_preview):
+		touch_drag_preview.global_position = position
+		_set_drop_highlight(_drop_target_at(position, _touch_drag_info()))
+		get_viewport().set_input_as_handled()
+
+
+func _release_held_pointer(position: Vector2) -> void:
+	var index := held_index
+	var kind := held_kind
+	var entries := _hold_entries(kind)
+	var tap := not hold_cancelled and not card_preview.visible and index < entries.size()
+	var info := _touch_drag_info()
+	var target := _drop_target_at(position, info) if is_instance_valid(touch_drag_preview) else null
+	_cancel_hold()
+	get_viewport().set_input_as_handled()
+	if target != null:
+		_input_action("drag", index, int(target.get_meta("index", -1)), str(info.id))
+	elif tap and _hold_control(kind, index).get_global_rect().has_point(position) and entries[index].get("enabled", true):
+		_input_action(kind, index)
+
+
+func _touch_drag_info() -> Dictionary:
+	if held_kind != "card" or held_index < 0 or held_index >= touch_entries.size():
+		return {}
+	var current: Dictionary = touch_entries[held_index]
+	if not held_card.get("enabled", false) or not current.get("enabled", false) or current.id != held_card.id:
+		return {}
+	return held_card
+
+
+func _hold_entries(kind: String) -> Array:
+	match kind:
+		"card": return touch_entries
+		"potion": return last_potions
+		"companion": return [companion_entry] if not companion_entry.is_empty() else []
+	return []
+
+
+func _hold_control(kind: String, index: int) -> Control:
+	match kind:
+		"card": return touch_cards.get_child(index)
+		"potion": return potion_row.get_child(index)
+	return buttons.companion
 
 
 func _receive(args: Array) -> void:
 	var model: Variant = JSON.parse_string(args[0])
-	if not model is Dictionary:
-		return
-	if not model.active:
+	if model is Dictionary:
+		# A snapshot can arrive during a Godot input callback.
+		_apply_model.call_deferred(model)
+
+
+func _apply_model(model: Dictionary) -> void:
+	var was_active := has_combat
+	has_combat = model.get("active", false)
+	inspections = model.get("inspections", {})
+	if was_active != has_combat:
+		_set_battle_visible()
+	if has_combat:
+		_update_battle(model)
+	elif was_active:
 		_cancel_hold()
-		card_preview.hide()
-		if has_combat:
-			for zone in [hand, draw_pile, discard]:
-				zone.clear_cards()
-		has_combat = false
-		return
-	has_combat = true
+		_close_preview()
+		is_targeting = false
+		for zone in [hand, draw_pile, discard]:
+			zone.clear_cards()
+		last_rivals.clear()
+		last_potions.clear()
+	run_ui.render(model.get("run_ui", {}))
+	if has_combat and not was_active and get_viewport().gui_get_focus_owner() == null:
+		buttons.turn.grab_focus()
+
+
+func _update_battle(model: Dictionary) -> void:
 	_set_compact_layout(model.get("compact", false))
-	is_targeting = model.targeting
+	var was_targeting := is_targeting
+	is_targeting = model.get("targeting", false)
 	reduced_motion = model.get("reducedMotion", false)
 	battle_background.texture = AREA_ART[clampi(int(model.get("area", 0)), 0, AREA_ART.size() - 1)]
+	var player: Dictionary = model.player
 	labels.title.text = model.title
-	labels.player.text = "%s · %s HP" % [model.player.name, _health_text(model.player)]
-	_update_vitals(player_vitals, model.player)
+	labels.player.text = player.name
+	player_vitals.update_vitals(player.name, int(player.hp), int(player.maxHp), int(player.block))
+	labels.energy.text = str(int(model.energy))
 	var reserve := int(model.get("reserveEnergy", 0))
-	var energy_label := "%s energy" % int(model.energy)
-	if reserve > 0:
-		energy_label += " (+%s next turn)" % reserve
-	var instruction := " · Choose a rival" if is_targeting else (" · Tap a card" if compact_layout and model.enabled else ("" if model.enabled else " · Waiting"))
-	labels.status.text = "Round %s · %s%s" % [int(model.round), energy_label, instruction]
-	hudson.texture = _portrait(model.player.animal, model.player.skin)
-	_apply_skin(hudson, model.player.skin)
+	var energy_text := "Energy (+%d next turn)" % reserve if reserve > 0 else "Energy"
+	labels.status.text = "%s · Round %d%s" % [energy_text, int(model.round), "" if model.enabled else " · Waiting"]
+	labels.status.tooltip_text = str(model.get("targetingHint", "")) if is_targeting else ""
+	hudson.texture = _portrait(player.animal, player.skin)
+	_apply_skin(hudson, player.skin)
+	_render_incoming(model.get("incoming"))
+	_render_companion(model)
 
 	if last_rivals != model.rivals:
-		_render_rivals(model.rivals)
-		last_rivals = model.rivals
+		last_rivals = model.rivals.duplicate(true)
+		_render_rivals(last_rivals)
+	for target: Button in rivals.get_children():
+		_set_target_glow(target, is_targeting and not target.disabled)
+	if is_targeting and not was_targeting:
+		for target: Button in rivals.get_children():
+			if not target.disabled:
+				target.grab_focus()
+				break
 	if last_potions != model.potions:
-		if held_potion:
+		if held_kind == "potion":
 			hold_cancelled = true
 			inspect_timer.stop()
-		_render_potions(model.potions)
-		last_potions = model.potions
+		last_potions = model.potions.duplicate(true)
+		_render_potions(last_potions)
+	potion_row.visible = not last_potions.is_empty()
 	for index in last_potions.size():
-		potion_row.get_child(index).disabled = not last_potions[index].enabled
+		potion_row.get_child(index).disabled = not last_potions[index].get("enabled", model.enabled)
 
 	if compact_layout:
-		if held_index >= 0 and not held_potion and (held_index >= model.hand.size() or touch_entries[held_index].id != model.hand[held_index].id):
-			hold_cancelled = true
-			inspect_timer.stop()
+		if held_index >= 0 and held_kind == "card" and (held_index >= model.hand.size()
+			or held_card.id != model.hand[held_index].id
+			or (held_card.get("enabled", false) and not model.hand[held_index].enabled)):
+			_cancel_hold()
 		_render_touch_hand(model.hand)
 		_layout_touch()
+		if is_instance_valid(touch_drag_preview):
+			_show_drag_targets(_touch_drag_info())
 		buttons.draw_pile.text = "Draw %s" % int(model.draw)
 		buttons.discard_pile.text = "Discard %s" % model.discard.size()
 	else:
@@ -376,7 +523,59 @@ func _receive(args: Array) -> void:
 	labels.draw.text = _pile_count(int(model.draw))
 	labels.discard.text = _pile_count(model.discard.size())
 	buttons.turn.disabled = not model.enabled
-	buttons.companion.disabled = not model.companion
+	if get_viewport().gui_is_dragging():
+		_show_drag_targets(_desktop_drag_info(get_viewport().gui_get_drag_data()))
+
+
+func _set_battle_visible() -> void:
+	for item in battle_items:
+		item.visible = has_combat
+	for zone in [hand, draw_pile, discard]:
+		zone.visible = has_combat and not compact_layout
+	for key in ["draw_title", "draw", "discard_title", "discard"]:
+		labels[key].visible = has_combat and not compact_layout
+	touch_cards.visible = has_combat and compact_layout
+	labels.self_drop_hint.hide()
+
+
+func _render_incoming(incoming: Variant) -> void:
+	labels.incoming.hide()
+	if not incoming is Dictionary:
+		return
+	labels.incoming.show()
+	labels.incoming.text = "End turn · %d HP loss" % int(incoming.hpLoss)
+	labels.incoming.tooltip_text = "%d incoming damage after effects and matchups. Current Block absorbs %d." % [int(incoming.incoming), int(incoming.blocked)]
+
+
+func _render_companion(model: Dictionary) -> void:
+	var move: Variant = model.get("companionMove")
+	var button: Button = buttons.companion
+	button.visible = move is Dictionary
+	companion_sprite.visible = button.visible
+	if not move is Dictionary:
+		companion_entry = {}
+		return
+	var animal := str(model.get("companionAnimal", ""))
+	companion_sprite.texture = _portrait(animal, null) if not animal.is_empty() else null
+	var status := "Used this round" if move.used else ("Choose a rival" if move.selected else "Free · Once per round")
+	button.text = "%s · %s" % [model.get("companionName", "Companion"), move.name]
+	button.tooltip_text = "%s\n%s" % [status, move.detail]
+	button.accessibility_name = "%s. %s. %s" % [button.text, status, move.detail]
+	companion_entry = {"name": button.text, "text": button.tooltip_text, "enabled": model.companion}
+	button.disabled = not model.companion
+	button.modulate = Color("#ffe3a4") if move.selected else Color.WHITE
+
+
+func _on_run_action(id: String, values: Dictionary) -> void:
+	if bridge != null:
+		bridge.input("ui_action", id, JSON.stringify(values))
+
+
+
+func _on_run_modal_changed(open: bool) -> void:
+	if open:
+		_cancel_hold()
+		card_preview.hide()
 
 
 func _pile_count(count: int) -> String:
@@ -401,146 +600,141 @@ func _apply_skin(control: Control, skin: Variant) -> void:
 
 
 func _render_rivals(entries: Array) -> void:
-	for child in rivals.get_children():
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	var focused_index := -1
+	for child: Button in rivals.get_children():
+		if child == highlighted_drop:
+			_set_drop_highlight(null)
+		if child == focus_owner:
+			focused_index = int(child.get_meta("index", -1))
 		rivals.remove_child(child)
 		child.queue_free()
-	for rival in entries:
-		var vulnerable := int(rival.get("vulnerable", 0))
-		var frail := int(rival.get("frail", 0))
-		var has_status: bool = rival.hp > 0 and (vulnerable > 0 or frail > 0)
-		var target := Button.new()
-		target.text = "%s · %s HP\n%s" % [rival.name, _health_text(rival), rival.intent]
-		var damage = rival.get("damagePreview")
-		if compact_layout and damage is Dictionary:
-			target.text += "\n−%s HP · %s blocked" % [int(damage.hpLoss), int(damage.blocked)]
-		target.tooltip_text = rival.intent
-		target.custom_minimum_size.y = 88 if compact_layout else 54
-		target.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		target.add_theme_font_size_override("font_size", 22 if compact_layout else 18)
-		target.disabled = rival.hp <= 0
-		var index := int(rival.index)
-		target.pressed.connect(_input_action.bind("target", index))
-		target.set_drag_forwarding(Callable(), _can_drag_to.bind(index), _drag_to.bind(index))
-		var row := HBoxContainer.new()
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var portrait := TextureRect.new()
-		portrait.texture = _portrait(rival.animal, rival.skin)
-		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		portrait.custom_minimum_size.x = 46
-		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_apply_skin(portrait, rival.skin)
-		row.add_child(portrait)
-		var details := VBoxContainer.new()
-		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var move := HBoxContainer.new()
-		if rival.hp > 0:
-			var icon := _intent_icon(rival.get("intentType", ""), rival.get("intentAmount", ""), rival.intent)
-			if icon != null:
-				move.add_child(icon)
-		target.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		move.add_child(target)
-		details.add_child(move)
-		var vitals := _vitals(false)
-		_update_vitals(vitals, rival)
-		details.add_child(vitals)
-		if has_status:
-			var badges := HBoxContainer.new()
-			badges.add_theme_constant_override("separation", 6)
-			if vulnerable > 0:
-				badges.add_child(_status_badge("Vulnerable", vulnerable, Color("#ffc0a0"), "Takes 50% more damage from the next hit.", PackedVector2Array([Vector2(5, 0), Vector2(10, 5), Vector2(5, 10), Vector2(0, 5)])))
-			if frail > 0:
-				badges.add_child(_status_badge("Frail", frail, Color("#d7c3ff"), "Gains 3 less Block the next time it guards.", PackedVector2Array([Vector2(0, 1), Vector2(10, 1), Vector2(5, 10)])))
-			details.add_child(badges)
-		row.add_child(details)
-		rivals.add_child(row)
+	for rival: Dictionary in entries:
+		var target := _add_rival(rival)
+		if target.get_meta("index") == focused_index and not target.disabled:
+			target.grab_focus()
 
 
-func _health_text(unit: Dictionary) -> String:
-	var current := int(unit.hp)
-	var maximum := int(unit.get("maxHp", 0))
-	return "%s/%s" % [current, maximum] if maximum > 0 else str(current)
+func _add_rival(rival: Dictionary) -> Button:
+	var target := Button.new()
+	var index := int(rival.index)
+	target.set_meta("index", index)
+	target.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	target.custom_minimum_size.y = 146 if compact_layout else 204
+	target.disabled = int(rival.hp) <= 0
+	target.pressed.connect(_select_rival.bind(target, rival.name, index))
+	target.set_drag_forwarding(Callable(), _can_drag_to.bind(index), _drag_to.bind(index))
+	rivals.add_child(target)
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 1)
+	target.add_child(column)
+	column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 5)
 
-
-func _intent_icon(kind: String, amount: String, description: String) -> PanelContainer:
-	var badge: PanelContainer
-	if kind in ["guard", "shadowWard"]:
-		badge = _status_badge(amount, 1, Color("#a8ddec"), "Defend · " + description, PackedVector2Array(SHIELD_POINTS), 1.7)
-	elif kind in ["attack", "frailAttack", "teamAttack", "eclipse", "openingSurge", "crownCurse"]:
-		badge = _status_badge(amount, 1, Color("#ffb194"), "Attack · " + description, PackedVector2Array(SWORD_POINTS), 1.7)
-	if badge != null:
-		badge.accessibility_name = badge.tooltip_text
-		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		badge.custom_minimum_size.y = 30
-	return badge
-
-
-func _vitals(ally: bool) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 7)
-	var bar := ProgressBar.new()
-	bar.name = "Health"
-	bar.show_percentage = false
-	bar.custom_minimum_size.y = 9
-	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	for theme_name in ["background", "fill"]:
-		var style := StyleBoxFlat.new()
-		style.set_corner_radius_all(4)
-		style.bg_color = Color("#342925") if theme_name == "background" else (Color("#9fc494") if ally else Color("#df866d"))
-		bar.add_theme_stylebox_override(theme_name, style)
-	row.add_child(bar)
-	var shield := _status_badge("0", 1, Color("#c3e6f2"), "Block absorbs damage before it reaches HP.", PackedVector2Array(SHIELD_POINTS))
-	shield.name = "Block"
-	row.add_child(shield)
-	return row
-
-
-func _update_vitals(row: HBoxContainer, unit: Dictionary) -> void:
-	var bar := row.get_node("Health") as ProgressBar
-	bar.max_value = maxf(1, float(unit.get("maxHp", unit.hp)))
-	bar.value = float(unit.hp)
-	bar.tooltip_text = _health_text(unit) + " HP"
-	var shield := row.get_node("Block") as PanelContainer
-	var amount := int(unit.block)
-	shield.get_node("Text/Caption").text = str(amount)
-	shield.modulate.a = 1.0 if amount > 0 else 0.65
-	shield.accessibility_name = "%s Block" % amount
-
-
-func _status_badge(label: String, stacks: int, ink: Color, description: String, shape: PackedVector2Array, icon_scale: float = 1.0) -> PanelContainer:
-	var badge := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#172a21")
-	style.border_color = ink.darkened(0.45)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(4)
-	style.content_margin_left = 6
-	style.content_margin_right = 6
-	badge.add_theme_stylebox_override("panel", style)
-	badge.tooltip_text = description
-	var row := HBoxContainer.new()
-	row.name = "Text"
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	badge.add_child(row)
-	var icon := Control.new()
-	icon.custom_minimum_size = Vector2(10, 11) * icon_scale
-	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var intent_row := HBoxContainer.new()
+	intent_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	intent_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	column.add_child(intent_row)
+	var icon := IntentIcon.new()
+	icon.kind = str(rival.get("intentType", ""))
+	icon.custom_minimum_size = Vector2(17, 20)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var polygon := Polygon2D.new()
-	polygon.polygon = shape
-	polygon.color = ink
-	polygon.scale = Vector2.ONE * icon_scale
-	icon.add_child(polygon)
-	row.add_child(icon)
-	var caption := Label.new()
-	caption.name = "Caption"
-	caption.text = "%s ×%s" % [label, stacks] if stacks > 1 else label
-	caption.visible = not label.is_empty()
-	caption.add_theme_color_override("font_color", ink)
-	caption.add_theme_font_size_override("font_size", 20 if icon_scale > 1.0 else 14)
-	row.add_child(caption)
-	return badge
+	intent_row.add_child(icon)
+	var intent := _rival_label(str(rival.intent), 13, Color("#ffdda0"))
+	intent.name = "Intent"
+	intent.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	intent_row.add_child(intent)
+
+	var sprite := TextureRect.new()
+	sprite.texture = _portrait(rival.animal, rival.get("skin"))
+	sprite.custom_minimum_size = Vector2(0, 37 if compact_layout else 60)
+	sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_apply_skin(sprite, rival.get("skin"))
+	column.add_child(sprite)
+	column.add_child(_rival_label(rival.name, 15))
+	var vitals := UnitVitals.new()
+	column.add_child(vitals)
+	vitals.update_vitals(rival.name, int(rival.hp), int(rival.maxHp), int(rival.block))
+
+	var matchup := _matchup_text(rival)
+	var matchup_label := _rival_label(matchup, 12, Color("#ccdeed"))
+	matchup_label.name = "Matchup"
+	column.add_child(matchup_label)
+	# Matchups have their own line including the percentage. Show only other effects here.
+	var statuses: Array = rival.get("statuses", []).filter(func(effect: Dictionary) -> bool: return effect.get("key") != "matchup")
+	var status := _rival_label(_status_text(statuses), 12, Color("#c8e6ad"))
+	status.name = "Statuses"
+	column.add_child(status)
+	var forecast := _rival_label(str(rival.get("forecast", "")), 13, Color("#ffdda0"))
+	forecast.name = "DamageForecast"
+	forecast.set_meta("selected_forecast", forecast.text)
+	column.add_child(forecast)
+	target.set_meta("forecast_label", forecast)
+	var intent_detail := str(rival.get("intentDetail", rival.intent))
+	target.tooltip_text = "%s\nNext action: %s\n%s%s\n%s" % [
+		vitals.accessibility_name, intent_detail, matchup, _status_detail(statuses), forecast.text]
+	target.tooltip_text = target.tooltip_text.strip_edges()
+	target.accessibility_name = target.tooltip_text.replace("\n", ". ")
+	return target
+
+
+func _select_rival(button: Button, title: String, index: int) -> void:
+	if is_targeting:
+		_input_action("target", index)
+	elif compact_layout:
+		_show_preview(title, button.tooltip_text, false, button)
+
+
+func _rival_label(copy: String, font_size: int, color: Color = Color("#f0edda")) -> Label:
+	var label := Label.new()
+	label.text = copy
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	return label
+
+
+func _matchup_text(rival: Dictionary) -> String:
+	var element: String = rival.get("element", "")
+	var attacker: String = rival.get("attackerElement", "")
+	var multiplier := float(rival.get("multiplier", 1.0))
+	if element.is_empty():
+		return ""
+	if multiplier < 1.0:
+		return "%s · Resists %s −%d%%" % [element, attacker, roundi((1.0 - multiplier) * 100.0)]
+	if multiplier > 1.0:
+		return "%s · Weak to %s +%d%%" % [element, attacker, roundi((multiplier - 1.0) * 100.0)]
+	return "%s · Neutral vs %s" % [element, attacker] if not attacker.is_empty() else element
+
+
+func _status_text(statuses: Array) -> String:
+	var entries := PackedStringArray()
+	for status: Dictionary in statuses:
+		entries.append(str(status.label))
+	return " · ".join(entries)
+
+
+func _status_detail(statuses: Array) -> String:
+	var lines := PackedStringArray()
+	for status: Dictionary in statuses:
+		lines.append("%s — %s" % [status.label, status.get("detail", "")])
+	return "\n" + "\n".join(lines) if not lines.is_empty() else ""
+
+
+func _set_target_glow(button: Button, highlighted: bool) -> void:
+	if highlighted:
+		var outline := StyleBoxFlat.new()
+		outline.border_color = CardFace.ENERGY_FILL
+		outline.bg_color = Color("#152b3d")
+		outline.set_corner_radius_all(6)
+		outline.set_border_width_all(2)
+		button.add_theme_stylebox_override("normal", outline)
+	else:
+		button.remove_theme_stylebox_override("normal")
 
 
 func _render_potions(entries: Array) -> void:
@@ -575,7 +769,7 @@ func _sync_zones(hand_data: Array, discard_data: Array, back_data: Array) -> voi
 	var desired: Array = [[], [], []]
 	# Prefer cards already in the right zone; moved instances keep the framework tween.
 	for lane in zones.size():
-		var previous := zones[lane].cards_node.get_children()
+		var previous := zones[lane].cards_node.get_children().filter(func(card: Node) -> bool: return not card.is_queued_for_deletion())
 		for info in data[lane]:
 			var card := _take_matching(previous, info.id)
 			desired[lane].append(card)
@@ -591,6 +785,7 @@ func _sync_zones(hand_data: Array, discard_data: Array, back_data: Array) -> voi
 			if card == null:
 				card = _new_card()
 				card.global_position = draw_pile.global_position
+			card.moving_speed = 100000 if reduced_motion else 1600
 			_set_card(card, info, lane == 0)
 			var zone := zones[lane]
 			if card.card_container != zone or card.get_index() != index:
@@ -599,6 +794,7 @@ func _sync_zones(hand_data: Array, discard_data: Array, back_data: Array) -> voi
 				zone.add_card(card, index)
 	for card: Card in spare:
 		card.card_container.remove_card(card)
+		card.get_parent().remove_child(card)
 		card.queue_free()
 
 
@@ -610,35 +806,86 @@ func _take_matching(pool: Array, id: String) -> Card:
 
 
 func _new_card() -> Card:
-	var card := super._create_card("strike")
-	var face: Button = card.get_node("FrontFace/TextureRect").get_child(0)
-	face.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	face.add_theme_font_size_override("font_size", 11)
-	return card
+	return super._create_card("strike")
 
 
 func _set_card(card: Card, info: Dictionary, in_hand: bool) -> void:
 	card.card_info = info
-	card.moving_speed = 1000000 if reduced_motion else 1600
 	card.card_name = info.name
-	var face: Button = card.get_node("FrontFace/TextureRect").get_child(0)
-	var card_text := "%s\n%s\n%s" % [info.cost, info.name, info.text]
-	face.text = card_text
-	face.tooltip_text = card_text
+	var face := card.get_node("FrontFace/TextureRect").get_child(0) as CardFace
+	if in_hand:
+		face.show_card(info)
 	face.disabled = not in_hand or not info.enabled
-	face.modulate = Color("#ffe3a4") if info.get("selected", false) else Color.WHITE
+	face.mouse_filter = Control.MOUSE_FILTER_STOP if in_hand else Control.MOUSE_FILTER_IGNORE
+	face.modulate = Color("#ffe3a4") if info.get("selected", false) else (Color("#a9b6b8") if face.disabled else Color.WHITE)
 
 
 func _can_play(card: Card) -> bool:
-	return hand.has_card(card) and card.card_info.get("enabled", false)
+	return has_combat and hand.has_card(card) and card.card_info.get("enabled", false)
 
 
-func _can_drag_to(_pos: Vector2, value: Variant, _target: int) -> bool:
-	return value is Card and _can_play(value) and value.card_info.get("targeted", true)
+func _targeted(info: Dictionary) -> bool:
+	return info.get("requiresTarget", info.get("targeted", false))
 
 
-func _drag_to(_pos: Vector2, card: Variant, target: int) -> void:
-	_input_action("drag", int(card.card_info.index), target)
+func _desktop_drag_info(value: Variant) -> Dictionary:
+	var card: Variant = value.get("card") if value is Dictionary else null
+	if not card is Card or not is_instance_valid(card) or not _can_play(card):
+		return {}
+	var info: Variant = value.get("info")
+	return info if info is Dictionary and card.card_info == info else {}
+
+
+func _can_drag_to(_pos: Vector2, value: Variant, target: int) -> bool:
+	var info := _desktop_drag_info(value)
+	return not info.is_empty() and _targeted(info) and _living_rival(target)
+
+
+func _living_rival(target: int) -> bool:
+	for rival: Dictionary in last_rivals:
+		if int(rival.index) == target:
+			return int(rival.hp) > 0
+	return false
+
+
+func _drop_target_at(position: Vector2, info: Dictionary) -> Control:
+	if info.is_empty():
+		return null
+	if not _targeted(info):
+		for player_target: Control in [player_drop, labels.player, player_vitals]:
+			if player_target.get_global_rect().has_point(position):
+				return player_drop
+		return null
+	for target: Button in rivals.get_children():
+		if not target.disabled and target.get_global_rect().has_point(position):
+			return target
+	return null
+
+
+func _set_drop_highlight(target: Control) -> void:
+	var highlight: Control = labels.self_drop_hint if target == player_drop else target
+	if highlighted_drop == highlight:
+		return
+	if is_instance_valid(highlighted_drop):
+		highlighted_drop.self_modulate = Color.WHITE
+	highlighted_drop = highlight
+	if highlighted_drop != null:
+		highlighted_drop.self_modulate = Color("#ffdf85")
+
+
+func _can_drop_on_player(_pos: Vector2, value: Variant) -> bool:
+	var info := _desktop_drag_info(value)
+	return not info.is_empty() and not _targeted(info)
+
+
+func _drop_on_player(pos: Vector2, value: Variant) -> void:
+	if _can_drop_on_player(pos, value):
+		_input_action("drag", int(value.info.index), -1, str(value.info.id))
+
+
+func _drag_to(pos: Vector2, value: Variant, target: int) -> void:
+	if _can_drag_to(pos, value, target):
+		_input_action("drag", int(value.info.index), target, str(value.info.id))
 
 
 func _play(card: Card) -> void:
@@ -652,13 +899,40 @@ func _end_turn() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if card_preview.visible and event.is_action_pressed("ui_cancel"):
-		card_preview.hide()
+		_close_preview()
 		get_viewport().set_input_as_handled()
 	elif is_targeting and event.is_action_pressed("ui_cancel"):
 		_input_action("cancel")
 		get_viewport().set_input_as_handled()
 
 
-func _input_action(kind: String, index: int = -1, target: int = -1) -> void:
-	if bridge != null and not card_preview.visible:
-		bridge.input(kind, index, target)
+func _input_action(kind: String, index: int = -1, target: int = -1, card_id: String = "") -> void:
+	if card_preview.visible or run_ui.has_modal():
+		return
+	if INSPECTION_TITLES.has(kind):
+		run_ui.inspect(INSPECTION_TITLES[kind], inspections.get(kind, []))
+	elif bridge != null:
+		bridge.input(kind, index, target, card_id)
+
+
+func _notification(what: int) -> void:
+	if not has_combat or not labels.has("self_drop_hint"):
+		return
+	if what == NOTIFICATION_DRAG_BEGIN:
+		_show_drag_targets(_desktop_drag_info(get_viewport().gui_get_drag_data()))
+	elif what == NOTIFICATION_DRAG_END:
+		_show_drag_targets({})
+		_set_drop_highlight(null)
+
+
+func _show_drag_targets(info: Dictionary) -> void:
+	var dragging := not info.is_empty()
+	labels.self_drop_hint.visible = dragging and not _targeted(info)
+	for target: Button in rivals.get_children():
+		var index := int(target.get_meta("index"))
+		var forecast: Label = target.get_meta("forecast_label")
+		var can_drop := dragging and _targeted(info) and not target.disabled
+		_set_target_glow(target, can_drop or (not dragging and is_targeting and not target.disabled))
+		forecast.text = "" if dragging else forecast.get_meta("selected_forecast")
+		if bridge != null and can_drop:
+			forecast.text = str(bridge.dragForecast(int(info.index), index, str(info.id)))

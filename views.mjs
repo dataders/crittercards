@@ -1,4 +1,4 @@
-import { ACTS, CARDS, CRITTERS, COMPANION_ABILITIES, FLOODGATE_RECOIL_PERCENT, FRAIL_BLOCK_LOSS, HARD_PERKS, LEVELS_PER_ACT, TRAIL, TYPES, briarHealer, canAffordCard, canTakeTurn, freeMoveAnimal, getCardDescription, getCompanionDescription, getEncounter, levelXp, LEVEL_UP_XP, matchup, previewRoundDamage, regularWinsUntilLevelUp, trailPosition } from './game.mjs';
+import { ACTS, CARDS, CRITTERS, COMPANION_ABILITIES, FLOODGATE_RECOIL_PERCENT, FRAIL_BLOCK_LOSS, HARD_PERKS, LEVELS_PER_ACT, TRAIL, TYPES, briarHealer, canAffordCard, canTakeTurn, freeMoveAnimal, getCardDescription, getCompanionDescription, getEncounter, levelXp, LEVEL_UP_XP, matchup, previewRivalHealing, previewRoundDamage, regularWinsUntilLevelUp, trailPosition } from './game.mjs';
 import { CAMPAIGN_LEVELS_PER_ACT, campaignBattleTitle, campaignPosition, COMBAT_TERMS, MUTATIONS, POTIONS, POTION_LIMIT } from './data.mjs';
 
 export const playerName = (seat) => `Player ${seat + 1}`;
@@ -113,25 +113,31 @@ export function intentBadgeAmount(intent, enemy, state) {
 
 export function intentLabel(intent, enemy, state, brief = false) {
   if (!intent) return '';
-  if (intent.type === 'guard') return `Gains ${intentBlock(intent, enemy)} Block`;
-  if (intent.type === 'shadowWard') return `Shadow Ward · gains ${intentBlock(intent, enemy)} Block and heals 8`;
+  if (intent.type === 'guard') return `Will gain ${intentBlock(intent, enemy)} Block`;
+  if (intent.type === 'shadowWard') {
+    const recovery = previewRivalHealing(state, enemy, intent);
+    const healing = recovery.target >= 0 ? `${recovery.amount} HP at current health` : `up to ${recovery.limit} HP`;
+    return `Shadow Ward · will gain ${intentBlock(intent, enemy)} Block and heal ${healing}`;
+  }
   if (intent.type === 'mendRivals') {
-    const rule = `Heals other living rivals for up to ${intent.amount} HP each`;
+    const rule = `Heals the living ally missing the most HP for up to ${intent.amount} HP`;
     if (!state.enemies?.includes(enemy)) return rule;
-    const allies = state.enemies.filter((rival) => rival !== enemy && rival.hp > 0);
-    if (!allies.length) return 'No other rival to mend';
-    const injured = allies.filter((rival) => rival.hp < rival.maxHp);
-    if (!injured.length) {
-      return brief ? `Heal up to ${intent.amount} HP${allies.length > 1 ? ' each' : ''}` : `${rule} · all at full HP`;
+    const recovery = previewRivalHealing(state, enemy, intent);
+    const ally = state.enemies[recovery.target];
+    if (!ally) {
+      const hasAlly = state.enemies.some((rival) => rival !== enemy && rival.hp > 0);
+      return hasAlly ? (brief ? 'Mend · ally at full HP' : `${rule}. All living allies are currently at full HP.`) :
+        'No other rival to mend';
     }
-    const heals = injured.map((rival) => `${rival.name} +${Math.min(rival.maxHp - rival.hp, intent.amount)} HP`);
-    return brief ? heals.join(', ') : `${rule}. At current HP: ${heals.join(', ')}.`;
+    const summary = `${ally.name} +${recovery.amount} HP`;
+    return brief ? summary : `${rule}. Current forecast is ${summary}.`;
   }
   if (intent.type === 'rally') return `Rallies · gains ${intent.amount} Strength for this fight`;
   if (intent.type === 'spentSurge') return 'Opening Surge spent';
   if (intent.type === 'brokenGuard') return 'Guard broken · skips its action';
   const name = (seat) => state.players.length === 1 ? 'you' : `${CRITTERS[state.players[seat].critterId].name} (P${seat + 1})`;
   const damage = (seat) => intentDamage(intent, enemy, state.players[seat]);
+  const damageRule = brief ? '' : '. Damage shown after type matchup, before Vulnerable and Block';
   if (teamIntents.includes(intent.type)) {
     const hits = state.players.filter((player) => player.hp > 0).map((player) => `${name(player.id)} for ${damage(player.id)}`).join(', ');
     if (intent.type === 'openingSurge') {
@@ -140,29 +146,27 @@ export function intentLabel(intent, enemy, state, brief = false) {
       if (brief) return `Opening Surge · hits ${hits} after ${timing}`;
       const rush = count === 2 ? 'Aim both attacks here' : intent.focusedAttacks === 1 ? 'Aim the next attack here' : '';
       const recoil = rush ? ` ${rush}. If nobody fully blocks, recoil deals ${FLOODGATE_RECOIL_PERCENT}% max HP to both rivals through Block.` : '';
-      return `Opening Surge · hits ${hits} after ${timing} or at round end. Fully block one hit to strip rival Block and make them Vulnerable.${recoil}`;
+      return `Opening Surge · hits ${hits} after ${timing} or at round end${damageRule}. Fully block one hit to strip rival Block and make them Vulnerable.${recoil}`;
     }
-    return `${intent.type === 'eclipse' ? 'Eclipse · ' : ''}Hits ${hits}${intent.type === 'eclipse' ? ' and applies Vulnerable' : ''}`;
+    return `${intent.type === 'eclipse' ? 'Eclipse · ' : ''}Hits ${hits}${intent.type === 'eclipse' ? ' and applies Vulnerable' : ''}${damageRule}`;
   }
   const victim = intentVictim(intent, state);
-  if (intent.type === 'crownCurse') return `Crown Curse · hits ${name(victim)} for ${damage(victim)}, applies Frail and Vulnerable`;
-  return `Hits ${name(victim)} for ${damage(victim)}${intent.type === 'frailAttack' ? ' and applies Frail' : ''}`;
+  if (intent.type === 'crownCurse') return `Crown Curse · hits ${name(victim)} for ${damage(victim)}, applies Frail and Vulnerable${damageRule}`;
+  return `Hits ${name(victim)} for ${damage(victim)}${intent.type === 'frailAttack' ? ' and applies Frail' : ''}${damageRule}`;
 }
 
 function rivalIntent(enemy, index, state) {
   const { intent } = enemy;
   if (!intent || enemy.hp === 0) return '';
   const description = intentLabel(intent, enemy, state);
-  const summary = ['openingSurge', 'mendRivals'].includes(intent.type)
-    ? intentLabel(intent, enemy, state, true)
-    : description;
+  const summary = intentLabel(intent, enemy, state, true);
   const descriptionId = `intent-description-${index}`;
   return `<button class="intent rival-intent" type="button" data-intent="${escape(intent.type)}" aria-label="${escape(enemy.name)}’s intent: ${escape(summary)}" aria-describedby="${descriptionId}"><strong>Next move</strong><span>${escape(summary)}</span></button><span id="${descriptionId}" hidden>${escape(description)}</span>`;
 }
 
 function clearingFamiliar(player, active, skin) {
   const { id, name } = CRITTERS[player.critterId];
-  return `<div class="clearing-familiar${active ? ' is-active' : ''}${player.hp ? '' : ' is-defeated'}" data-familiar-seat="${player.id}" data-critter="${escape(id)}">
+  return `<div class="clearing-familiar${active ? ' is-active' : ''}${player.hp ? '' : ' is-defeated'}" data-familiar-seat="${player.id}" data-critter="${escape(id)}" ${active && player.hp > 0 ? 'data-block-drop' : ''}>
     ${art(id, 'clearing-portrait', name, skin)}
     <div class="clearing-nameplate"><strong class="unit-name">${escape(name)}</strong><span class="rival-vitals">${health(player)}</span></div>
   </div>`;
@@ -251,18 +255,23 @@ export function draftDeckHint(cardId, deck) {
   return '';
 }
 
+export function energyBadge(cost) {
+  const label = cost === 'X' ? 'Spends all remaining energy' : `${cost} energy`;
+  return `<span class="card-cost" aria-label="${label}" title="${label}">${cost}</span>`;
+}
+
 export function actionCard(state, seat, cardId, index, enabled, draft = false, selectedCard) {
   const card = CARDS[cardId];
   const active = draft && selectedCard === cardId;
   const copies = draft ? state.players[seat].deck.filter((id) => id === cardId || id === cardId + '+').length : 0;
   const hint = draft ? draftDeckHint(cardId, state.players[seat].deck) : '';
-  const energyLabel = card.cost === 'X' ? 'X energy, spends all remaining energy' : `${card.cost} energy`;
   const aim = !draft && card.target === 'enemy' ? `data-aim="${escape(card.name)}" ${card.damage ? `data-move-type="${escape(CRITTERS[state.players[seat].critterId].type)}"` : ''} aria-pressed="false" aria-describedby="attack-instructions"` : '';
-  const blockDrag = !draft && card.target === 'none' && (card.block || card.allyBlock);
+  const selfDrag = !draft && card.target === 'none';
+  const blockDrag = selfDrag && (card.block || card.allyBlock);
   const emblem = blockDrag ? '⛨' : ({ attack: '⚔', support: '✦', skill: '☾' })[card.type] ?? '✦';
-  const block = blockDrag ? `data-block-drag="${escape(card.name)}" aria-describedby="attack-instructions"` : '';
-  return `<button type="button" class="play-card card-${escape(card.type)}" data-do="${draft ? 'draft-pick' : 'play'}" data-seat="${seat}" data-id="${escape(cardId)}" data-index="${index}" ${aim} ${block} ${draft ? `aria-pressed="${active}"` : ''} ${enabled ? '' : 'disabled'}>
-    <span class="card-cost" aria-label="${energyLabel}">${card.cost}</span>
+  const block = selfDrag ? `data-block-drag="${escape(card.name)}" aria-describedby="attack-instructions"` : '';
+  return `<button type="button" class="play-card card-${escape(card.type)}" data-do="${draft ? 'draft-pick' : 'play'}" data-seat="${seat}" data-id="${escape(cardId)}" data-index="${index}" data-card-help="${escape(getCardDescription(state, seat, cardId))}" ${aim} ${block} ${draft ? `aria-pressed="${active}"` : ''} ${enabled ? '' : 'disabled'}>
+    ${energyBadge(card.cost)}
     <span class="card-type">${active ? '✓ Selected · ' : ''}${blockDrag ? 'Block' : escape(card.type)}</span>
     ${draft ? '' : `<span class="card-emblem" aria-hidden="true">${emblem}</span>`}
     <strong class="card-title">${escape(card.name)}</strong>
@@ -312,7 +321,7 @@ function roundDamage(state, seat) {
     return `${CRITTERS[player.critterId].name}: ${risk.incoming} incoming, ${risk.blocked} blocked, ${risk.hpLoss} HP at risk.`;
   }).join(' ');
   return `<button type="button" class="round-damage" data-rule aria-describedby="round-damage-help" data-hp-risk="${hpLoss}"><strong>Round end</strong><span>${summary}</span></button>
-    <span id="round-damage-help" hidden>Forecast if no more moves are played this round. ${escape(breakdown)}</span>`;
+    <span id="round-damage-help" hidden>Forecast if no more moves are played this round. Incoming damage includes type matchup and Vulnerable. HP at risk is capped at remaining HP. ${escape(breakdown)}</span>`;
 }
 
 export function combat(state, { room, pending, newCards, skinFor = () => null }) {
@@ -383,7 +392,7 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
           ${button('End turn', 'end', { style: 'primary', disabled: !enabled, data: `data-seat="${seat}" title="${escape(next)}"` })}
         </div>
         ${companionControl(companionOwner, canAct, pending, state.duel || state.players.length === 1, skinFor(companionOwner.companionId, companionOwner.id))}
-        <div class="hud-instructions">${state.duel ? '' : roundDamage(state, waitingSeat ?? seat)}<p class="turn-instructions" id="attack-instructions">${!canAct ? waitingInstructions : [canAim && 'Choose a move, then a target.', canTap && 'Play Block directly.'].filter(Boolean).join(' ') || 'End your turn when you’re ready.'}</p>${button('Cancel aim', 'cancel-aim', { data: 'hidden' })}</div>
+        <div class="hud-instructions">${state.duel ? '' : roundDamage(state, waitingSeat ?? seat)}<p class="turn-instructions" id="attack-instructions">${!canAct ? waitingInstructions : [canAim && 'Choose a move, then a target.', canTap && 'Tap a support card or drop it on your familiar.'].filter(Boolean).join(' ') || 'End your turn when you’re ready.'}</p>${button('Cancel aim', 'cancel-aim', { data: 'hidden' })}</div>
         ${effects(player, 'active', 'hand-effects')}
         <div class="card-table">
           ${combatPile('draw', 'Draw', player.drawPile.length, seat)}

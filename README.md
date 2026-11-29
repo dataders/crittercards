@@ -31,7 +31,7 @@ Each rival has one mutation roll. Gold appears 1 in 30, Diamond 1 in 50, Rainbow
 
 Everyone starts with 15 cards. Twelve are shared, including Claw Strike, Hold Fast, and Stand Together. Three slots are specific to the character, including two copies of most signatures or one Secret Star and two specialty cards for Tito. Each character draws five cards per round, with extra draws from Keen Senses. The library has twenty unlocked cards and nine earned from rival encounters. An energy card joins the draft options after every fourth level.
 
-The [main game](/) uses Godot combat. [Classic combat](/classic) uses the same saves and co-op rooms. See the [Godot setup and build notes](spikes/godot-card-framework/README.md).
+The [main game](/) uses Godot for active campaign screens and combat. [Classic combat](/classic) uses the same saves and co-op rooms. See the [Godot setup and build notes](spikes/godot-card-framework/README.md).
 
 Charlotte’s [shop portrait](assets/charlotte.webp) was generated for Crittercards with OpenAI ImageGen and resized to a 384 × 384 WebP for the merchant screen.
 

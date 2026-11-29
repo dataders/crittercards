@@ -28,6 +28,7 @@ const HAND_SIZE = 5;
 const TURN_ENERGY = 3;
 const OPENING_SURGE_ATTACKS = 2;
 const ENEMY_DAMAGE_BONUS = 2;
+const SHADOW_WARD_HEAL = 8;
 
 function typedDamage(amount, attackerType, defenderType) {
   return Math.floor(amount * matchup(attackerType, defenderType));
@@ -468,8 +469,9 @@ function applyDuelAction(state, action) {
   return next;
 }
 
-function hit(target, amount, pierce = false, reportHit) {
-  if (target.vulnerable > 0) {
+function hit(target, amount, pierce = false) {
+  const vulnerable = target.vulnerable > 0;
+  if (vulnerable) {
     amount = Math.floor(amount * 1.5);
     target.vulnerable -= 1;
   }
@@ -477,8 +479,21 @@ function hit(target, amount, pierce = false, reportHit) {
   target.block -= blocked;
   const dealt = Math.min(target.hp, amount - blocked);
   target.hp -= dealt;
-  reportHit?.(target.id, amount, blocked, dealt);
-  return dealt;
+  return { amount, blocked, dealt, vulnerable };
+}
+
+function damageDetails(impact, multiplier, { warded = false, bond = false } = {}) {
+  const { amount, blocked, dealt, vulnerable } = impact;
+  const details = [];
+  if (multiplier !== 1) details.push(multiplier > 1 ? 'super effective ×1.5' : 'resisted ×0.75');
+  if (warded) details.push('Briar Ward halves damage');
+  if (vulnerable) details.push('Vulnerable ×1.5');
+  if (bond) details.push(`Bond Strike +${BOND_DAMAGE}`);
+  const overkill = amount - blocked - dealt;
+  if (overkill) details.push(`${overkill} overkill`);
+  const block = blocked ? ` · ${blocked} blocked` : '';
+  const modifiers = details.length ? ` (${details.join(', ')})` : '';
+  return block + modifiers;
 }
 
 function gainBlock(unit, amount) {
@@ -491,8 +506,34 @@ function gainBlock(unit, amount) {
   return amount;
 }
 
+function healableHp(target) {
+  return target.hp > 0 ? Math.max(0, target.maxHp - target.hp) : 0;
+}
+
 function heal(target, amount) {
-  if (target.hp > 0) target.hp = Math.min(target.maxHp, target.hp + amount);
+  const recovered = Math.min(amount, healableHp(target));
+  target.hp += recovered;
+  return recovered;
+}
+
+export function previewRivalHealing(state, enemy, intent = enemy.intent) {
+  if (intent?.type === 'shadowWard') {
+    const target = state.enemies.indexOf(enemy);
+    const amount = target < 0 ? 0 : Math.min(SHADOW_WARD_HEAL, healableHp(enemy));
+    return { target, amount, limit: SHADOW_WARD_HEAL };
+  }
+  if (intent?.type !== 'mendRivals') return null;
+  let target = -1;
+  let missingHp = 0;
+  for (const [index, rival] of state.enemies.entries()) {
+    const missing = healableHp(rival);
+    if (rival !== enemy && missing > missingHp) {
+      target = index;
+      missingHp = missing;
+    }
+  }
+  const limit = intent.amount;
+  return { target, amount: Math.min(limit, missingHp), limit };
 }
 
 const REGULAR_WINS_PER_LEVEL = 3;
@@ -632,7 +673,7 @@ function playCard(state, action, reportDamage) {
     if (card.damage) lastHitTarget = target;
   }
   recordEffect(state, 'card', card.id, action.player, targets, supportChanges(state, before));
-  if (lastHitTarget !== undefined) finishAttackAction(state, { player: action.player, target: lastHitTarget });
+  if (lastHitTarget !== undefined) finishAttackAction(state, { player: action.player, target: lastHitTarget }, reportDamage);
 }
 
 function defeatEnemy(state, enemy, seat = state.activePlayer) {
@@ -701,23 +742,22 @@ function resolveCardEffect(state, player, card, target, attackerId, reportDamage
     const stolen = Math.min(enemy.block, card.stealBlock ?? 0);
     if (stolen) {
       enemy.block -= stolen;
-      const gained = gainBlock(player, stolen);
-      log(state, `${critterName(player)} steals ${stolen} Block from ${enemy.name}${gained < stolen ? `, keeping ${gained} due to Frail` : ''}.`);
+      const received = gainBlock(player, stolen);
+      const frail = received < stolen ? `, keeping ${received} due to Frail` : '';
+      log(state, `${critterName(player)} steals ${stolen} Block from ${enemy.name} before hitting${frail}.`);
+    } else if (card.stealBlock && card.cost !== 'X') {
+      log(state, `${enemy.name} has no current Block to steal.`);
     }
     enemy.marked = false;
     const multiplier = matchup(CRITTERS[attackerId].type, CRITTERS[enemy.animal].type);
     const typed = typedDamage(damage, CRITTERS[attackerId].type, CRITTERS[enemy.animal].type);
     const warded = briarHealer(state, enemy);
-    let blocked = 0;
-    const dealt = hit(enemy, warded ? Math.floor(typed / 2) : typed, card.pierce,
-      (_unit, _damage, absorbed, hpLoss) => {
-        blocked = absorbed;
-        reportDamage?.(target, absorbed, hpLoss);
-      });
+    const impact = hit(enemy, warded ? Math.floor(typed / 2) : typed, card.pierce);
+    reportDamage?.(target, impact.blocked, impact.dealt);
     state.lastAttacker = player.id;
     state.lastTarget = target;
     state.bondTriggered ||= bond;
-    log(state, `${enemy.name} takes ${dealt} damage${blocked ? ` · ${blocked} blocked` : ''}${bond ? ' with a Bond Strike' : ''}${multiplier > 1 ? ' (super effective)' : multiplier < 1 ? ' (resisted)' : ''}${warded ? ' with Briar Ward' : ''}.`);
+    log(state, `${enemy.name} takes ${impact.dealt} damage${damageDetails(impact, multiplier, { warded, bond })}.`);
     if (bond && !state.bondWardUsed) {
       state.bondWardUsed = true;
       const ward = HARD_PERKS.bondWard.block * state.players.filter((member) => member.hardPerk === 'bondWard').length;
@@ -773,13 +813,9 @@ function enemyAttack(state, enemy, player, amount, reportHit) {
   const attacker = CRITTERS[enemy.animal].type;
   const defender = CRITTERS[player.critterId].type;
   const multiplier = matchup(attacker, defender);
-  let blocked = 0;
-  const dealt = hit(player, typedDamage(amount, attacker, defender), false,
-    (seat, incoming, absorbed, hpLoss) => {
-      blocked = absorbed;
-      reportHit?.(seat, incoming, absorbed, hpLoss);
-    });
-  log(state, `${enemy.name} deals ${dealt} damage to ${critterName(player)}${blocked ? ` · ${blocked} blocked` : ''}${multiplier > 1 ? ' (super effective)' : multiplier < 1 ? ' (resisted)' : ''}.`);
+  const impact = hit(player, typedDamage(amount, attacker, defender));
+  reportHit?.(player.id, impact.amount, impact.blocked, impact.dealt);
+  log(state, `${enemy.name} deals ${impact.dealt} damage to ${critterName(player)}${damageDetails(impact, multiplier)}.`);
   if (player.hp === 0) log(state, `${critterName(player)} is down.`);
 }
 
@@ -812,17 +848,18 @@ function checkPackDefeat(state) {
   return true;
 }
 
-function resolveSurgeRecoil(state, seat) {
-  for (const rival of state.enemies) {
+function resolveSurgeRecoil(state, seat, reportDamage) {
+  for (const [index, rival] of state.enemies.entries()) {
     if (rival.hp === 0) continue;
     const damage = Math.min(rival.hp, Math.ceil(rival.maxHp * FLOODGATE_RECOIL_PERCENT / 100));
     rival.hp -= damage;
+    reportDamage?.(index, 0, damage);
     log(state, `Surge recoil costs ${rival.name} ${damage} HP.`);
     if (rival.hp === 0) defeatEnemy(state, rival, seat);
   }
 }
 
-function finishAttackAction(state, { player: playerIndex, target }) {
+function finishAttackAction(state, { player: playerIndex, target }, reportDamage) {
   if (state.duel) return;
   if (state.enemies.every(({ hp }) => hp === 0)) {
     finishEncounter(state);
@@ -838,7 +875,7 @@ function finishAttackAction(state, { player: playerIndex, target }) {
   const pressedSurger = surger.intent.focusedAttacks === OPENING_SURGE_ATTACKS;
   const blocked = openingSurge(state, surger);
   if (checkPackDefeat(state)) return;
-  if (!blocked && pressedSurger) resolveSurgeRecoil(state, playerIndex);
+  if (!blocked && pressedSurger) resolveSurgeRecoil(state, playerIndex, reportDamage);
   if (state.enemies.every(({ hp }) => hp === 0)) finishEncounter(state);
   else if (state.players[playerIndex].hp === 0) finishTurn(state, playerIndex);
   else if (state.simultaneous && !canTakeTurn(state, state.activePlayer)) state.activePlayer = playerIndex;
@@ -896,31 +933,30 @@ function resolveRivals(state, reportHit) {
     enemy.block = 0;
     const { type, amount, target } = enemy.intent;
     if (type === 'spentSurge' || type === 'brokenGuard') continue;
+    const recovery = previewRivalHealing(state, enemy);
     const team = state.players.filter(({ hp }) => hp > 0).map(({ id }) => id);
     if (type !== 'openingSurge') {
       const targets = type === 'eclipse' || type === 'teamAttack' ? team : team.includes(target) ? [target] : team.slice(0, 1);
       const self = defensiveIntents.has(type);
-      const mend = type === 'mendRivals' ? state.enemies.flatMap((rival, seat) =>
-        rival !== enemy && rival.hp > 0 && rival.hp < rival.maxHp ? [seat] : []) : [];
+      const mend = type === 'mendRivals' && recovery.amount > 0 ? [recovery.target] : [];
       recordEffect(state, 'rival', type, index, self ? mend : targets);
     }
     if (type === 'guard') {
       const gained = gainBlock(enemy, amount);
       log(state, `${enemy.name} raises ${gained} Block.`);
     } else if (type === 'mendRivals') {
-      for (const rival of state.enemies) {
-        if (rival === enemy || rival.hp === 0 || rival.hp === rival.maxHp) continue;
-        const before = rival.hp;
-        heal(rival, amount);
-        log(state, `${enemy.name} mends ${rival.name} for ${rival.hp - before} HP.`);
+      if (recovery.amount > 0) {
+        const rival = state.enemies[recovery.target];
+        const recovered = heal(rival, recovery.amount);
+        log(state, `${enemy.name} mends ${rival.name} for ${recovered} HP.`);
       }
     } else if (type === 'rally') {
       enemy.strength = (enemy.strength ?? 0) + amount;
       log(state, `${enemy.name} rallies and gains ${amount} Strength.`);
     } else if (type === 'shadowWard') {
       const gained = gainBlock(enemy, amount);
-      heal(enemy, 8);
-      log(state, `${enemy.name} uses Shadow Ward, gaining ${gained} Block and healing 8 HP.`);
+      const recovered = heal(enemy, recovery.amount);
+      log(state, `${enemy.name} uses Shadow Ward, gaining ${gained} Block and healing ${recovered} HP.`);
     } else if (type === 'eclipse') {
       state.players.forEach((teammate) => {
         enemyAttack(state, enemy, teammate, amount, reportHit);
@@ -1274,12 +1310,16 @@ function playCompanionMove(state, action, reportDamage) {
   const before = supportSnapshot(state);
   resolveCardEffect(state, player, ability, action.target, animal, reportDamage);
   recordEffect(state, 'companion', animal, action.player, [action.target], supportChanges(state, before));
-  finishAttackAction(state, action);
+  finishAttackAction(state, action, reportDamage);
 }
 
 export function previewMoveDamage(state, action) {
-  if (!canTakeTurn(state, action.player) || !state.enemies[action.target]?.hp) return null;
+  if (!canTakeTurn(state, action.player)) return null;
+  const duelTarget = state.duel ? duelOpponent(state, action.player) : null;
+  const enemies = duelTarget ? [duelTarget] : state.enemies;
+  if (!enemies[action.target]?.hp) return null;
   const snapshot = structuredClone(state);
+  if (duelTarget) snapshot.enemies = enemies;
   const results = snapshot.enemies.map(() => ({ blocked: 0, hpLoss: 0 }));
   const record = (index, blocked, hpLoss) => {
     results[index].blocked += blocked;
