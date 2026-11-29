@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createDevPractice, decodeBattleCode, devCampaignLevels, devPracticeOpponents, jumpDevScene } from '../dev-box.mjs';
-import { applyAction, CAMPS, createRun, MERCHANTS, trailPosition } from '../game.mjs';
-import { hasMysteryRoute } from '../data.mjs';
+import { applyAction, CAMPS, CRITTERS, createRun, MERCHANTS, trailPosition } from '../game.mjs';
+import { hasMysteryRoute, starterCritterIds } from '../data.mjs';
 
 try {
   const { values, positionals } = parseArgs({
@@ -22,7 +22,8 @@ try {
 Jump settings: scene (combat, route, boss, merchant, mystery, camp, reward), level, round,
 seed, campaign (short or full), fighter. Defaults: combat, 1, 1, 42, short, fox.
 Practice settings: opponent (exact name or bot), fighter, seed, hp, energy, block.
-Use --list to discover opponents and special levels. Output is JSON game state.`);
+Use scene=character to list the selectable starter roster before starting a run.
+Use --list to discover opponents and special levels. Output is JSON.`);
   } else {
     if (positionals.length > 1) throw new Error('Pass settings as one quoted URL query string.');
     const battleCode = values['battle-code'];
@@ -31,7 +32,8 @@ Use --list to discover opponents and special levels. Output is JSON game state.`
     }
     const params = new URLSearchParams(positionals[0]);
     const practice = params.has('opponent');
-    const allowed = values.list ? ['campaign'] : practice
+    const characterSelection = params.get('scene') === 'character' && !values.list && !practice;
+    const allowed = values.list ? ['campaign'] : characterSelection ? ['scene'] : practice
       ? ['opponent', 'fighter', 'seed', 'hp', 'energy', 'block']
       : ['scene', 'level', 'round', 'seed', 'campaign', 'fighter'];
     const settings = {};
@@ -55,6 +57,12 @@ Use --list to discover opponents and special levels. Output is JSON game state.`
         merchant: matchingLevels((id) => Object.hasOwn(MERCHANTS, id)),
         mystery: matchingLevels(hasMysteryRoute),
         opponents: ['bot', ...devPracticeOpponents.keys()],
+      }, null, 2));
+    } else if (characterSelection) {
+      if (values.actions !== undefined) throw new Error('Choose a fighter and run scene before replaying actions.');
+      console.log(JSON.stringify({
+        phase: 'characterSelection',
+        fighters: starterCritterIds.map((id) => ({ id, name: CRITTERS[id].name })),
       }, null, 2));
     } else {
       for (const key of ['seed', 'level', 'round', 'hp', 'energy', 'block']) {

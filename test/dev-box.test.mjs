@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createDevPractice, jumpDevScene } from '../dev-box.mjs';
-import { applyAction, createRun, trailPosition } from '../game.mjs';
+import { applyAction, CRITTERS, createRun, trailPosition } from '../game.mjs';
+import { starterCritterIds } from '../data.mjs';
 
 const script = fileURLToPath(new URL('../scripts/dev-box.mjs', import.meta.url));
 const runCli = (...args) => JSON.parse(execFileSync(process.execPath, [script, ...args], { encoding: 'utf8' }));
@@ -34,4 +35,14 @@ test('headless Dev Box can start before choosing battle, mystery, or merchant', 
     const direct = runCli(`scene=${scene}&${query}`);
     assert.deepEqual(chosen, direct);
   }
+});
+
+test('headless character selection lists the starter roster before a run', () => {
+  const selection = runCli('scene=character');
+  assert.equal(selection.phase, 'characterSelection');
+  assert.deepEqual(selection.fighters.map(({ id }) => id), starterCritterIds);
+  for (const { id, name } of selection.fighters) assert.equal(name, CRITTERS[id].name);
+  const { id } = selection.fighters[0];
+  const run = runCli(new URLSearchParams({ scene: 'route', fighter: id }).toString());
+  assert.equal(run.players[0].critterId, id);
 });

@@ -318,6 +318,7 @@ CARDS.eclipseNightfall = {
   damage: 28, pierce: true, block: 12, heal: 6,
 };
 CRITTER_UNLOCKS.dragon = { kind: 'mutation-collection' };
+export const starterCritterIds = [...Object.keys(COUSINS), ...Object.keys(CRITTER_UNLOCKS).filter((id) => CRITTER_UNLOCKS[id].kind === 'starter')];
 export const mutationAnimals = Object.keys(CRITTER_UNLOCKS).filter((id) => id !== MUTATION_REWARD_ANIMAL);
 
 export const MUTATIONS = {
