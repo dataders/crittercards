@@ -89,3 +89,24 @@ test('native reward uses separate seat choices and private recovery requires an 
   assert.equal(buildRunUI(state, { seat: 0 }).subtitle, 'Waiting for your partner.');
   assert.ok(buildRunUI(state, { seat: 1 }).groups.some(({ options }) => options.some(({ id }) => id === 'draft')));
 });
+
+test('a selected Floodgate attack separates the hit, immediate Surge, and recoil', () => {
+  for (const [critter, card, expected, hpAfter] of [
+    ['hare', 'moonkick', 'Hit: 4 HP loss · 6 blocked · Surge: Pip loses 1 HP · Recoil: 23 HP here, 20 HP to other rivals', 31],
+    ['boar', 'barrowcharge', 'Hit: 5 HP loss · 8 blocked · Surge: Flint blocks 9', 39],
+  ]) {
+    const route = jumpDevBattle(createRun([critter], 11, undefined, undefined, { shortCampaign: true }), 25, 1, { scene: 'route' });
+    const opening = applyAction(route, { type: 'route', player: 0, routeId: 'trial' });
+    const target = opening.enemies.findIndex(({ intent }) => intent?.type === 'openingSurge');
+    const cardIndex = opening.players[0].hand.indexOf(card);
+    assert.ok(cardIndex >= 0);
+    const action = { type: 'play', player: 0, target, cardIndex };
+    assert.doesNotMatch(damageForecast(opening, 0, action, target), /Surge|Recoil/);
+
+    const first = applyAction(opening, { type: 'companionStrike', player: 0, target });
+    assert.equal(first.enemies[target].intent.attacksRemaining, 1);
+    const after = applyAction(first, action);
+    assert.equal(after.players[0].hp, hpAfter);
+    assert.equal(buildCombatUI(first, { selection: cardIndex }).rivals[target].forecast, expected);
+  }
+});
