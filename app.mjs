@@ -7,7 +7,7 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { starterCritterIds, CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, routesForCampaignLevel } from './data.mjs';
+import { starterCritterIds, CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, campaignPosition, routesForCampaignLevel } from './data.mjs';
 import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -638,6 +638,14 @@ function soloGoalsPanel() {
   </details>`;
 }
 
+function savedRunLabel(state) {
+  const fighters = (state.practiceBot ? state.players.slice(0, 1) : state.players)
+    .map(({ critterId }) => CRITTERS[critterId].name).join(' & ');
+  const { actIndex, level } = campaignPosition(state.encounter, state.shortCampaign);
+  return [fighters, state.practiceBot ? 'Practice duel' : `Act ${actIndex + 1} · Level ${level}`,
+    state.phase === 'combat' ? `Round ${state.round}` : ''].filter(Boolean).join(' · ');
+}
+
 function lobby() {
   const room = ui.room;
   if (!room && ui.inviteActive) {
@@ -672,9 +680,9 @@ function lobby() {
   </div>`;
   if (!showingSetup) return titleScreen({
     savedGame: [
-      saved ? `<div class="save-controls">${button('Continue saved game', 'continue', { style: 'primary' })}${button('Discard manual save', 'discard-manual-save', { style: 'ghost' })}</div>` :
+      saved ? `<div class="save-controls">${button(`Continue saved game · ${escape(savedRunLabel(saved.state))}`, 'continue', { style: 'primary' })}${button('Discard manual save', 'discard-manual-save', { style: 'ghost' })}</div>` :
         corrupt ? `<div class="save-panel"><p>This saved game could not be loaded.</p>${button('Clear saved game', 'clear-save')}</div>` : '',
-      autosave.saved ? button('Continue Godot autosave', 'continue-autosave', { style: saved ? 'secondary' : 'primary' }) :
+      autosave.saved ? button(`Continue Godot autosave · ${escape(savedRunLabel(autosave.saved.state))}`, 'continue-autosave', { style: saved ? 'secondary' : 'primary' }) :
         autosave.corrupt ? `<div class="save-panel"><p>This Godot autosave could not be loaded.</p>${button('Clear Godot autosave', 'clear-autosave')}</div>` : '',
     ].join(''),
     modes: modes + `<div class="turn-actions title-quick-links">
@@ -700,7 +708,7 @@ function lobby() {
     <div class="lobby-panel setup-screen">
       <h1>${ui.mode === 'online' && !room ? 'Multiplayer' : 'Choose your character'}</h1>
       ${modes}
-      ${saved && ui.mode !== 'online' ? `<div class="turn-actions">${button('Continue saved game', 'continue')}</div>` : ''}
+      ${saved && ui.mode !== 'online' ? `<div class="turn-actions">${button(`Continue saved game · ${escape(savedRunLabel(saved.state))}`, 'continue')}</div>` : ''}
       ${ui.mode === 'solo' ? soloGoalsPanel() : ''}
       ${ui.mode === 'online' && !room ? `
         <div class="form-row">
@@ -2552,6 +2560,9 @@ document.addEventListener('click', async (event) => {
       render();
       return;
     }
+    const previousSave = savedRunStatus(localStorage).saved;
+    if (previousSave && previousSave.state.runId !== state.runId &&
+        !confirm(`Replace the saved game for ${savedRunLabel(previousSave.state)} with ${savedRunLabel(state)}?`)) return;
     try {
       localStorage.setItem(saveKey, JSON.stringify(checkpoint));
       if (choosing) {
