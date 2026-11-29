@@ -3,7 +3,7 @@ import {
   MUTATIONS, MUTATION_SLOTS, mutationForSlot, recruitKey, MYSTERY_CARDS,
   COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition, DAILY_LEVELS,
   FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, hasMysteryRoute, campaignActEncounters, SKIP_FIGHT_ROUTE,
-  rivalHealth, briarHealer, BASE_CARDS, BASIC_CARDS, ENERGY_CARDS, STARTER_DECK, STARTING_DECK_SIZE, MIN_STARTING_ONE_COST, MAX_STARTING_COPIES,
+  CAMPAIGN_DRAFT_CARDS, rivalHealth, briarHealer, BASE_CARDS, BASIC_CARDS, ENERGY_CARDS, STARTER_DECK, STARTING_DECK_SIZE, MIN_STARTING_ONE_COST, MAX_STARTING_COPIES,
   MIN_RUN_DECK_SIZE, CARD_UNLOCKS, MARK_DAMAGE, describeCard, deckLibrary, startingLibraryFor,
 } from './data.mjs';
 
@@ -19,7 +19,11 @@ export {
 const BOND_DAMAGE = 4;
 const potionIds = Object.keys(POTIONS);
 const signatureCards = new Set(Object.values(CRITTERS).map(({ signature }) => signature));
-const wildcardDraftPool = Object.keys(CARDS).filter((id) => !id.endsWith('+') && !signatureCards.has(id));
+const campaignDraftSet = new Set(CAMPAIGN_DRAFT_CARDS);
+const campaignDraftByCost = [0, 1, 2, 3, 'X'].map((cost) =>
+  CAMPAIGN_DRAFT_CARDS.filter((id) => CARDS[id].cost === cost));
+const wildcardDraftPool = Object.keys(CARDS).filter((id) =>
+  !id.endsWith('+') && !signatureCards.has(id) && !campaignDraftSet.has(id));
 const HAND_SIZE = 5;
 const TURN_ENERGY = 3;
 const OPENING_SURGE_ATTACKS = 2;
@@ -509,6 +513,7 @@ function finishEncounter(state) {
   const bonusRandom = { seed: state.seed };
   const flexRandom = { seed: state.seed };
   const wildcardRandom = { seed: state.seed };
+  const campaignRandom = { seed: mixedRunSeed(state, 0x8aea5da7) };
   const bonusPool = pool.filter((id) => [1, 'X'].includes(CARDS[id].cost) && id !== trialReward);
   for (const [seat, offers] of state.rewardOptions.entries()) {
     const bonus = bonusPool[Math.floor(nextRandom(bonusRandom) * bonusPool.length)];
@@ -538,6 +543,10 @@ function finishEncounter(state) {
     if (useWildcard) {
       const options = wildcardDraftPool.filter((id) => !offers.includes(id) && id !== trialReward);
       offers.splice(3, 0, options[Math.floor(nextRandom(wildcardRandom) * options.length)]);
+    }
+    if (state.shortCampaign) {
+      const options = campaignDraftByCost[(state.encounter + seat) % campaignDraftByCost.length];
+      offers.push(options[Math.floor(nextRandom(campaignRandom) * options.length)]);
     }
     if (trialReward) {
       const duplicate = offers.indexOf(trialReward);

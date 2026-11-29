@@ -61,7 +61,57 @@ export const BUILD_PATHS = {
   ],
 };
 
+const campaignDraftCards = {
+  flintFlick: { name: 'Flint Flick', cost: 0, type: 'attack', target: 'enemy', damage: 1, pierce: true },
+  reedParry: { name: 'Reed Parry', cost: 0, type: 'skill', target: 'none', block: 3, selfFrail: 1 },
+  sporeDust: { name: 'Spore Dust', cost: 0, type: 'support', target: 'enemy', poison: 2, exhaust: true },
+  softFooting: { name: 'Soft Footing', cost: 0, type: 'support', target: 'none', allyBlock: 3 },
+  crackedShell: { name: 'Cracked Shell', cost: 0, type: 'support', target: 'enemy', frail: 1, exhaust: true },
+  thornNeedle: { name: 'Thorn Needle', cost: 0, type: 'attack', target: 'enemy', damage: 1, woundedBonus: 2 },
+  quietBreath: { name: 'Quiet Breath', cost: 0, type: 'skill', target: 'none', heal: 2, exhaust: true },
+  bankedCoal: { name: 'Banked Coal', cost: 0, type: 'skill', target: 'none', nextEnergy: 1, exhaust: true },
+
+  rushlight: { name: 'Rushlight', cost: 1, type: 'attack', target: 'enemy', damage: 3, markedBonus: 5 },
+  brambleScreen: { name: 'Bramble Screen', cost: 1, type: 'support', target: 'enemy', block: 4, frail: 1 },
+  mossPoultice: { name: 'Moss Poultice', cost: 1, type: 'skill', target: 'none', heal: 3, block: 3, exhaust: true },
+  sandbankSwipe: { name: 'Sandbank Swipe', cost: 1, type: 'attack', target: 'enemy', damage: 4, stealBlock: 2 },
+  nettleTip: { name: 'Nettle Tip', cost: 1, type: 'attack', target: 'enemy', damage: 3, poison: 2 },
+  lanternWatch: { name: 'Lantern Watch', cost: 1, type: 'support', target: 'none', block: 4, nextEnergy: 1 },
+  splitBark: { name: 'Split Bark', cost: 1, type: 'attack', target: 'enemy', damage: 3, vulnerable: 1 },
+  fordRope: { name: 'Ford Rope', cost: 1, type: 'support', target: 'none', block: 3, allyBlock: 4, allyHeal: 1 },
+
+  shaleBreaker: { name: 'Shale Breaker', cost: 2, type: 'attack', target: 'enemy', damage: 9, pierce: true },
+  hemlockLash: { name: 'Hemlock Lash', cost: 2, type: 'attack', target: 'enemy', damage: 5, poison: 5 },
+  oakCircle: { name: 'Oak Circle', cost: 2, type: 'support', target: 'none', block: 7, allyBlock: 6, heal: 2 },
+  quarryLeap: { name: 'Quarry Leap', cost: 2, type: 'attack', target: 'enemy', damage: 8, woundedBonus: 6 },
+  shaleBulwark: { name: 'Shale Bulwark', cost: 2, type: 'skill', target: 'none', block: 12, nextEnergy: 1 },
+  shieldFang: { name: 'Shield Fang', cost: 2, type: 'attack', target: 'enemy', damage: 5, spendBlock: 5 },
+  screechOwl: { name: 'Owl Screech', cost: 2, type: 'support', target: 'enemy', vulnerable: 2, frail: 2, block: 3 },
+  trailFeast: { name: 'Trail Feast', cost: 2, type: 'support', target: 'none', heal: 5, allyHeal: 4, exhaust: true },
+
+  fallingCairn: { name: 'Falling Cairn', cost: 3, type: 'attack', target: 'enemy', damage: 16, block: 5 },
+  blackrootSpear: { name: 'Blackroot Spear', cost: 3, type: 'attack', target: 'enemy', damage: 11, poisonDamageCap: 10 },
+  ironwoodGate: { name: 'Ironwood Gate', cost: 3, type: 'support', target: 'none', block: 15, allyBlock: 10 },
+  wildfireBurst: { name: 'Wildfire Burst', cost: 3, type: 'attack', target: 'enemy', damage: 15, markedBonus: 7 },
+  bitterMarsh: { name: 'Bitter Marsh', cost: 3, type: 'support', target: 'enemy', poison: 9, frail: 2 },
+  dawnShelter: { name: 'Dawn Shelter', cost: 3, type: 'skill', target: 'none', block: 16, heal: 5, exhaust: true },
+  stormTalon: { name: 'Storm Talon', cost: 3, type: 'attack', target: 'enemy', damage: 13, pierce: true, energyOnDefeat: 1 },
+  winterOath: { name: 'Winter Oath', cost: 3, type: 'support', target: 'none', block: 9, strength: 3, exhaust: true },
+
+  ashSpiral: { name: 'Ash Spiral', cost: 'X', type: 'attack', target: 'enemy', damage: 3, pierce: true },
+  reedFort: { name: 'Reed Fort', cost: 'X', type: 'support', target: 'none', block: 3, allyBlock: 2 },
+  sporeRain: { name: 'Spore Rain', cost: 'X', type: 'support', target: 'enemy', poison: 2, block: 1 },
+  lanternSpiral: { name: 'Lantern Spiral', cost: 'X', type: 'attack', target: 'enemy', damage: 2, block: 3 },
+  snareWeave: { name: 'Snare Weave', cost: 'X', type: 'support', target: 'enemy', frail: 1, block: 2 },
+  springwater: { name: 'Springwater', cost: 'X', type: 'skill', target: 'none', heal: 2, block: 2, exhaust: true },
+  cragRattle: { name: 'Crag Rattle', cost: 'X', type: 'attack', target: 'enemy', damage: 2, stealBlock: 1 },
+  hawksDescent: { name: 'Hawk’s Descent', cost: 'X', type: 'attack', target: 'enemy', damage: 2, woundedBonus: 3 },
+};
+
+export const CAMPAIGN_DRAFT_CARDS = Object.keys(campaignDraftCards);
+
 export const CARDS = {
+  ...Object.fromEntries(Object.entries(campaignDraftCards).map(([id, card]) => [id, { id, ...card }])),
   ...energyCards,
   chorusPrelude: { id: 'chorusPrelude', name: 'Chorus Prelude', build: 'Rhythm', cost: 1, type: 'skill', target: 'none', block: 9, nextEnergy: 2 },
   crescendo: { id: 'crescendo', name: 'Crescendo', build: 'Rhythm', cost: 'X', type: 'attack', target: 'enemy', damage: 6, block: 2 },
@@ -1057,7 +1107,7 @@ export const CARD_UNLOCKS = {
   badger: ['armor', 'brittle'], raccoon: ['bite'], boar: ['cleave'], magpie: ['rush', 'circle'], owl: ['renew'], wolf: ['sharpen', 'crownfall'],
 };
 const signatureCards = new Set(Object.values(CRITTERS).map(({ signature }) => signature));
-export const deckLibrary = new Set([...BASE_CARDS, ...Object.values(CARD_UNLOCKS).flat()]
+export const deckLibrary = new Set([...BASE_CARDS, ...Object.values(CARD_UNLOCKS).flat(), ...CAMPAIGN_DRAFT_CARDS]
   .filter((id) => !signatureCards.has(id)));
 
 export const SHARED_STARTING_CARDS = [
