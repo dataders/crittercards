@@ -49,6 +49,8 @@ function useRecoverySecret(t) {
 
 test('private recovery code restores both players and game after a server restart', async (t) => {
   useRecoverySecret(t);
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
   const firstServer = createClient();
   const host = (await firstServer('/api/rooms', { body: {} })).body;
   const path = roomPath(host);
@@ -68,14 +70,54 @@ test('private recovery code restores both players and game after a server restar
   assert.equal((await restarted('/api/rooms/recover', { body: { recoveryCode: 'invalid' } })).status, 400);
   const forged = backup.recoveryCode.replace(/\.([\w-])/, (_, first) => `.${first === 'A' ? 'B' : 'A'}`);
   assert.equal((await restarted('/api/rooms/recover', { body: { recoveryCode: forged } })).status, 400);
+  now += 6 * 60 * 60 * 1000 - 1;
   const restored = await restarted('/api/rooms/recover', { body: { recoveryCode: backup.recoveryCode } });
   assert.equal(restored.status, 200);
   assert.equal(restored.body.code, host.code);
+  assert.equal(restored.body.token, host.token);
+  assert.equal(restored.body.revision, revision);
   assert.deepEqual(restored.body.state, backup.state);
   const guestResume = await readRoom(restarted, guest);
   assert.equal(guestResume.status, 200);
   assert.equal(guestResume.body.revision, revision);
   assert.equal(guestResume.body.recoveryCode, undefined);
+});
+
+test('signed recovery checkpoints expire at six hours without restoring a room', async (t) => {
+  useRecoverySecret(t);
+  const savedAt = 1000;
+  let now = savedAt;
+  t.mock.method(Date, 'now', () => now);
+  const firstServer = createClient();
+  const { body: host } = await firstServer('/api/rooms', { body: {} });
+  const recover = (client) => client('/api/rooms/recover', { body: { recoveryCode: host.recoveryCode } });
+
+  for (const age of [6 * 60 * 60 * 1000, 6 * 60 * 60 * 1000 + 1]) {
+    now = savedAt + age;
+    const restarted = createClient();
+    const result = await recover(restarted);
+    assert.equal(result.status, 410, `checkpoint age ${age}`);
+    assert.match(result.body.message, /expired.*new code/i);
+    assert.equal((await readRoom(restarted, host)).status, 404);
+  }
+});
+
+test('signed recovery checkpoints reject missing, invalid, or future timestamps', async (t) => {
+  useRecoverySecret(t);
+  const restoreAt = 1000;
+  let now = restoreAt;
+  t.mock.method(Date, 'now', () => now);
+  for (const savedAt of [undefined, -1, restoreAt + 1]) {
+    now = savedAt;
+    const firstServer = createClient();
+    const { body: host } = await firstServer('/api/rooms', { body: {} });
+    now = restoreAt;
+    const restarted = createClient();
+    const result = await restarted('/api/rooms/recover', { body: { recoveryCode: host.recoveryCode } });
+    assert.equal(result.status, 400);
+    assert.match(result.body.message, /invalid timestamp.*newer code/i);
+    assert.equal((await readRoom(restarted, host)).status, 404);
+  }
 });
 
 test('room partners can play and end concurrently while stale repeats are rejected after recovery', async (t) => {

@@ -293,6 +293,12 @@ function recoverRoom(rooms, recoveryCode) {
     throw new RequestError(400, 'Invalid recovery code.');
   }
   const now = Date.now();
+  if (!Number.isSafeInteger(room.updatedAt) || room.updatedAt < 0 || room.updatedAt > now) {
+    throw new RequestError(400, 'This recovery code has an invalid timestamp. Use a newer code or start a new room.');
+  }
+  if (now - room.updatedAt >= roomLifetime) {
+    throw new RequestError(410, 'This recovery code has expired. Use a new code or start a new room.');
+  }
   pruneExpiredRooms(rooms, now);
   if (rooms.has(room.code)) throw new RequestError(409, 'This room is already active.');
   if (rooms.size >= roomCapacity) throw new RequestError(503, 'All rooms are currently in use.');
