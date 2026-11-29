@@ -30,6 +30,10 @@ var is_targeting := false
 var reduced_motion := false
 var portraits := {}
 var skin_materials := {}
+var compact_layout := false
+var touch_hand := ScrollContainer.new()
+var touch_cards := GridContainer.new()
+var touch_turn := ""
 
 
 func _ready() -> void:
@@ -64,6 +68,14 @@ func _ready() -> void:
 	potion_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(rivals)
 	add_child(potion_row)
+	touch_hand.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	touch_hand.follow_focus = true
+	touch_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	touch_cards.add_theme_constant_override("h_separation", 8)
+	touch_cards.add_theme_constant_override("v_separation", 8)
+	touch_hand.add_child(touch_cards)
+	add_child(touch_hand)
+	touch_hand.hide()
 	player_vitals = _vitals(true)
 	add_child(player_vitals)
 	resized.connect(_layout)
@@ -75,6 +87,9 @@ func _ready() -> void:
 
 func _layout() -> void:
 	super._layout()
+	if compact_layout:
+		_layout_touch()
+		return
 	var center := size.x / 2.0
 	var floor_y := size.y
 	var arena_y := clampf((floor_y - 620.0) * 0.25 + 86.0, 86.0, 210.0)
@@ -89,6 +104,86 @@ func _layout() -> void:
 	_place(buttons.discard_pile, Vector2(size.x - 62, floor_y - 278), Vector2(100, 244))
 	_place(labels.discard_title, Vector2(size.x - 62, labels.draw_title.position.y), Vector2(110, 25))
 
+func _layout_touch() -> void:
+	var center := size.x / 2.0
+	var width := size.x - 32.0
+	var footer_y := size.y - 96.0
+	var two_rows := size.y >= 700.0
+	var hand_height := clampf(size.y * 0.30, 220.0, 350.0) if two_rows else 132.0
+	var hand_top := footer_y - hand_height - 8.0
+	_place(labels.title, Vector2(center, 4), Vector2(width, 43))
+	_place(hudson, Vector2(center - 170, 51), Vector2(62, 75))
+	_place(labels.player, Vector2(center + 14, 48), Vector2(250, 33))
+	_place(player_vitals, Vector2(center + 14, 82), Vector2(215, 25))
+	_place(labels.status, Vector2(center, 107), Vector2(width, 34))
+	_place(rivals, Vector2(center, 143), Vector2(width, 170))
+	_place(potion_row, Vector2(center, hand_top - 58), Vector2(width, 54))
+	_place(touch_hand, Vector2(center, hand_top), Vector2(width, hand_height))
+	touch_cards.columns = 3 if two_rows else 5
+	var lane := width / 4.0
+	for index in range(4):
+		var key: String = ["draw_pile", "discard_pile", "companion", "turn"][index]
+		_place(buttons[key], Vector2(16.0 + lane * (index + 0.5), footer_y), Vector2(lane - 6.0, 90))
+
+func _set_compact_layout(enabled: bool) -> void:
+	if compact_layout == enabled:
+		return
+	compact_layout = enabled
+	touch_hand.visible = enabled
+	for zone in [hand, draw_pile, discard]:
+		zone.visible = not enabled
+		if enabled:
+			zone.clear_cards()
+	for key in ["draw_title", "draw", "discard_title", "discard"]:
+		labels[key].visible = not enabled
+	for key in ["draw_pile", "discard_pile", "companion", "turn"]:
+		buttons[key].add_theme_font_size_override("font_size", 22 if enabled else 16)
+		buttons[key].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if enabled else TextServer.AUTOWRAP_OFF
+	buttons.draw_pile.flat = not enabled
+	buttons.discard_pile.flat = not enabled
+	buttons.draw_pile.text = ""
+	buttons.discard_pile.text = ""
+	last_rivals = []
+	last_potions = []
+	_layout()
+
+func _render_touch_hand(entries: Array) -> void:
+	while touch_cards.get_child_count() < entries.size():
+		var card := Button.new()
+		card.custom_minimum_size.y = 100
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.add_theme_font_size_override("font_size", 20)
+		var normal := StyleBoxFlat.new()
+		normal.bg_color = Color("#192d22")
+		normal.border_color = Color("#819783")
+		normal.set_border_width_all(2)
+		normal.set_corner_radius_all(8)
+		normal.content_margin_left = 8
+		normal.content_margin_right = 8
+		normal.content_margin_top = 7
+		normal.content_margin_bottom = 7
+		card.add_theme_stylebox_override("normal", normal)
+		var pressed: StyleBoxFlat = normal.duplicate()
+		pressed.bg_color = Color("#355640")
+		pressed.border_color = Color("#fae0a2")
+		card.add_theme_stylebox_override("hover", pressed)
+		card.add_theme_stylebox_override("pressed", pressed)
+		var disabled_style: StyleBoxFlat = normal.duplicate()
+		disabled_style.bg_color = Color("#25302a")
+		card.add_theme_stylebox_override("disabled", disabled_style)
+		card.pressed.connect(_input_action.bind("card", touch_cards.get_child_count()))
+		touch_cards.add_child(card)
+	for index in touch_cards.get_child_count():
+		var card: Button = touch_cards.get_child(index)
+		card.visible = index < entries.size()
+		if not card.visible:
+			continue
+		var info: Dictionary = entries[index]
+		card.text = "%s Energy · %s\n%s" % [info.cost, info.name, info.text]
+		card.disabled = not info.enabled
+		card.modulate = Color("#ffdf85") if info.get("selected", false) else Color.WHITE
+
 
 func _receive(args: Array) -> void:
 	var model: Variant = JSON.parse_string(args[0])
@@ -101,6 +196,7 @@ func _receive(args: Array) -> void:
 		has_combat = false
 		return
 	has_combat = true
+	_set_compact_layout(model.get("compact", false))
 	is_targeting = model.targeting
 	reduced_motion = model.get("reducedMotion", false)
 	battle_background.texture = AREA_ART[clampi(int(model.get("area", 0)), 0, AREA_ART.size() - 1)]
@@ -111,7 +207,8 @@ func _receive(args: Array) -> void:
 	var energy_label := "%s energy" % int(model.energy)
 	if reserve > 0:
 		energy_label += " (+%s next turn)" % reserve
-	labels.status.text = "Round %s · %s%s" % [int(model.round), energy_label, " · Choose a rival" if is_targeting else ("" if model.enabled else " · Waiting")]
+	var instruction := " · Choose a rival" if is_targeting else (" · Tap a card" if compact_layout and model.enabled else ("" if model.enabled else " · Waiting"))
+	labels.status.text = "Round %s · %s%s" % [int(model.round), energy_label, instruction]
 	hudson.texture = _portrait(model.player.animal, model.player.skin)
 	_apply_skin(hudson, model.player.skin)
 
@@ -124,10 +221,19 @@ func _receive(args: Array) -> void:
 	for potion in potion_row.get_children():
 		potion.disabled = not model.enabled
 
-	var backs: Array = []
-	for index in range(int(model.draw)):
-		backs.append({"id": "_back", "index": index, "name": "", "cost": "", "text": "", "enabled": false})
-	_sync_zones(model.hand, model.discard, backs)
+	if compact_layout:
+		var turn := "%s:%s" % [model.player.name, int(model.round)]
+		if turn != touch_turn:
+			touch_turn = turn
+			touch_hand.scroll_vertical = 0
+		_render_touch_hand(model.hand)
+		buttons.draw_pile.text = "Draw %s" % int(model.draw)
+		buttons.discard_pile.text = "Discard %s" % model.discard.size()
+	else:
+		var backs: Array = []
+		for index in range(int(model.draw)):
+			backs.append({"id": "_back", "index": index, "name": "", "cost": "", "text": "", "enabled": false})
+		_sync_zones(model.hand, model.discard, backs)
 	labels.draw.text = _pile_count(int(model.draw))
 	labels.discard.text = _pile_count(model.discard.size())
 	buttons.turn.disabled = not model.enabled
@@ -166,9 +272,9 @@ func _render_rivals(entries: Array) -> void:
 		var target := Button.new()
 		target.text = "%s · %s HP\n%s" % [rival.name, _health_text(rival), rival.intent]
 		target.tooltip_text = rival.intent
-		target.custom_minimum_size.y = 54
+		target.custom_minimum_size.y = 88 if compact_layout else 54
 		target.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		target.add_theme_font_size_override("font_size", 18)
+		target.add_theme_font_size_override("font_size", 22 if compact_layout else 18)
 		target.disabled = rival.hp <= 0
 		var index := int(rival.index)
 		target.pressed.connect(_input_action.bind("target", index))
@@ -301,7 +407,7 @@ func _render_potions(entries: Array) -> void:
 	for index in entries.size():
 		var potion := Button.new()
 		potion.text = entries[index]
-		potion.custom_minimum_size.y = 40
+		potion.custom_minimum_size.y = 54 if compact_layout else 40
 		potion.pressed.connect(_input_action.bind("potion", index))
 		potion_row.add_child(potion)
 

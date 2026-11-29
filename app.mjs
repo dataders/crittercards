@@ -28,10 +28,10 @@ fetch('/dev-box/available', { cache: 'no-store' }).then((response) => {
   if (devAvailable) document.querySelector('#open-dev-box').hidden = false;
 }).catch(() => {});
 const godotFrame = document.querySelector('#godot-battle');
-const compactCombat = matchMedia('(max-width: 38rem), (pointer: coarse) and (max-height: 32rem)');
+const compactCombat = matchMedia('(max-width: 38rem), (max-width: 60rem) and (max-height: 32rem)');
 let combatControlPreference;
 function useBrowserCombatControls() {
-  return combatControlPreference ?? compactCombat.matches;
+  return combatControlPreference ?? false;
 }
 compactCombat.addEventListener('change', () => render());
 let godotDelivery;
@@ -1404,6 +1404,7 @@ function updateGodotBattle(state, primary) {
   });
   godotDelivery?.(JSON.stringify({
     active: true, enabled, targeting: godotAim !== null, round: state.round, title: state.duel ? '1v1 Duel' : getEncounter(state).name,
+    compact: compactCombat.matches,
     area: trailPosition(state.encounter).actIndex,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
     player: { name: CRITTERS[player.critterId].name, animal: player.critterId, hp: player.hp, maxHp: player.maxHp, block: player.block, skin: equippedSkin(player.critterId) },
@@ -1439,7 +1440,7 @@ function godotBattleTools(state) {
     <span class="godot-block" aria-label="${enemy.block} Block">${enemy.block}</span>
     <progress class="godot-health-meter" aria-label="${escape(enemy.name)} HP" value="${enemy.hp}" max="${enemy.maxHp}"></progress>
     </li>`).join('')}</ul>`;
-  const aimChoices = godotAim === null || ui.pending || !canTakeTurn(state, seat) ? '' : state.enemies.map((enemy, target) => {
+  const aimChoices = compactCombat.matches || godotAim === null || ui.pending || !canTakeTurn(state, seat) ? '' : state.enemies.map((enemy, target) => {
     if (enemy.hp <= 0) return '';
     const action = godotAim === 'companion'
       ? { type: 'companionStrike', player: seat, target }
@@ -1454,7 +1455,7 @@ function godotBattleTools(state) {
     ${!useBrowserCombatControls() && !godotLoadFailed ? `<span role="status">${!godotDelivery ? 'Loading Godot combat…' :
       `${escape(playerName(seat))} · ${escape(CRITTERS[player.critterId].name)} · ${player.hp}/${player.maxHp} HP${canTakeTurn(state, seat) ? '' : ' · Waiting'}`}</span>
       ${partner && !state.duel ? `<span>${escape(playerName(1 - seat))} · ${escape(CRITTERS[partner.critterId].name)} · ${partner.hp}/${partner.maxHp} HP${partner.hp <= 0 ? ' · Knocked out' : state.endedTurns?.[1 - seat] ? ' · Turn ended' : ''}</span>` : ''}
-      ${godotAim !== null ? `<div class="godot-aim-tools" aria-label="Choose a rival">${aimChoices}${button('Cancel aim', 'cancel-godot-aim')}</div>` : ''}` : ''}
+      ${godotAim !== null && !compactCombat.matches ? `<div class="godot-aim-tools" aria-label="Choose a rival">${aimChoices}${button('Cancel aim', 'cancel-godot-aim')}</div>` : ''}` : ''}
   </div>${!useBrowserCombatControls() && !godotLoadFailed ? rivals + godotBattleLog(state) : ''}`;
 }
 
@@ -1580,6 +1581,7 @@ function render() {
   }
   for (const child of [...game.children]) if (child !== godotFrame) child.remove();
   game.toggleAttribute('data-godot-combat', primaryGodot);
+  game.toggleAttribute('data-godot-compact', primaryGodot && compactCombat.matches);
   game.insertAdjacentHTML('afterbegin', `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${botQueueStatus(ui.room)}${state?.duel ? duelStatus(state) : ''}${godotBattle ? godotBattleTools(state) : ''}${scene}</div>`);
   refreshDuelClock();
   if (godotMode) updateGodotBattle(state, primaryGodot);
