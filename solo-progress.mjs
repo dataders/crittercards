@@ -1,6 +1,19 @@
 import { LEVELS_PER_ACT, TRAIL, trailPosition } from './data.mjs';
 
 export const soloProgressKey = 'crittercards.solo-progress.v1';
+export const dailyBestKey = 'crittercards.daily-best.v1';
+
+export function dailyLevelsCleared(state) {
+  if (state.phase === 'victory') return TRAIL.length;
+  return state.encounter + Number(state.phase === 'reward');
+}
+
+export function updateDailyBest(best, state) {
+  if (!state?.daily) return best;
+  const levels = dailyLevelsCleared(state);
+  if (levels === 0 && state.phase !== 'defeat') return best;
+  return best && best.levels >= levels ? best : { levels, date: state.daily };
+}
 
 export function updateSoloProgress(previous, state) {
   const cleared = state?.players?.length === 1
