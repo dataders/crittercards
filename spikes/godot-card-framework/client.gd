@@ -123,7 +123,6 @@ func _mount_battle() -> void:
 	add_child(touch_cards)
 	touch_cards.hide()
 	_setup_card_preview()
-	player_vitals.show_health_text = false
 	add_child(player_vitals)
 	battle_items.assign([hudson, companion_sprite, player_drop, player_vitals, rivals, potion_row,
 		labels.title, labels.player, labels.status, labels.energy, labels.incoming, labels.self_drop_hint,
@@ -612,8 +611,10 @@ func _apply_skin(control: Control, skin: Variant) -> void:
 func _render_rivals(entries: Array) -> void:
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	var focused_index := -1
+	var highlighted_index := -1
 	for child: Button in rivals.get_children():
 		if child == highlighted_drop:
+			highlighted_index = int(child.get_meta("index", -1))
 			_set_drop_highlight(null)
 		if child == focus_owner:
 			focused_index = int(child.get_meta("index", -1))
@@ -621,6 +622,8 @@ func _render_rivals(entries: Array) -> void:
 		child.queue_free()
 	for rival: Dictionary in entries:
 		var target := _add_rival(rival)
+		if target.get_meta("index") == highlighted_index and not target.disabled:
+			_set_drop_highlight(target)
 		if target.get_meta("index") == focused_index and not target.disabled:
 			target.grab_focus()
 
@@ -650,7 +653,10 @@ func _add_rival(rival: Dictionary) -> Button:
 	icon.custom_minimum_size = Vector2(17, 20)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	intent_row.add_child(icon)
-	var intent := _rival_label(str(rival.intent), 13, Color("#ffdda0"))
+	var intent_copy := str(rival.intent)
+	if icon.kind == "attack" and rival.get("intentAmount") != null:
+		intent_copy = str(rival.intentAmount)
+	var intent := _rival_label(intent_copy, 13, Color("#ffdda0"))
 	intent.name = "Intent"
 	intent.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	intent_row.add_child(intent)
@@ -666,7 +672,7 @@ func _add_rival(rival: Dictionary) -> Button:
 	column.add_child(_rival_label(rival.name, 15))
 	var vitals := UnitVitals.new()
 	column.add_child(vitals)
-	vitals.update_vitals(rival.name, int(rival.hp), int(rival.maxHp), int(rival.block))
+	vitals.update_vitals(rival.name, int(rival.hp), int(rival.maxHp), int(rival.block), int(rival.get("poison", 0)))
 
 	var matchup := _matchup_text(rival)
 	var matchup_label := _rival_label(matchup, 12, Color("#ccdeed"))
@@ -769,7 +775,8 @@ func _render_potions(entries: Array) -> void:
 	for index in entries.size():
 		var potion := Button.new()
 		potion.text = entries[index].name
-		potion.tooltip_text = entries[index].text
+		potion.tooltip_text = "Potion · No energy cost\n" + str(entries[index].text)
+		potion.accessibility_name = "%s potion. %s" % [potion.text, entries[index].text]
 		potion.custom_minimum_size.y = 54 if compact_layout else 43
 		var normal := StyleBoxFlat.new()
 		normal.bg_color = Color("#f3d48c")

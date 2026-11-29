@@ -5,6 +5,7 @@ const POISON = preload("res://card-art/hud/poison.svg")
 
 var show_health_text := true
 var health := ProgressBar.new()
+var health_fill := StyleBoxFlat.new()
 var health_text := Label.new()
 var shield := TextureRect.new()
 var block_text := Label.new()
@@ -27,10 +28,8 @@ func _ready() -> void:
 	track.set_border_width_all(1)
 	track.set_corner_radius_all(5)
 	health.add_theme_stylebox_override("background", track)
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color("#a53c47")
-	fill.set_corner_radius_all(5)
-	health.add_theme_stylebox_override("fill", fill)
+	health_fill.set_corner_radius_all(5)
+	health.add_theme_stylebox_override("fill", health_fill)
 	add_child(health)
 
 	health_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -74,7 +73,11 @@ func _ready() -> void:
 func update_vitals(who: String, hp: int, max_hp: int, block: int, poison: int = 0) -> void:
 	health.max_value = maxi(1, max_hp)
 	health.value = hp
+	var lethal_poison := hp > 0 and poison >= hp
+	health_fill.bg_color = Color("#43612f") if lethal_poison else Color("#a53c47")
 	health_text.text = "%d / %d" % [hp, max_hp]
+	if lethal_poison:
+		health_text.text += " · Lethal poison"
 	health_text.visible = show_health_text
 	block_text.text = str(block)
 	block_badge.modulate.a = 1.0 if block > 0 else 0.55
@@ -83,3 +86,5 @@ func update_vitals(who: String, hp: int, max_hp: int, block: int, poison: int = 
 	accessibility_name = "%s: %d of %d HP, %d Block" % [who, hp, max_hp, block]
 	if poison > 0:
 		accessibility_name += ", %d Poison" % poison
+	if lethal_poison:
+		accessibility_name += ", lethal at the next Poison tick"

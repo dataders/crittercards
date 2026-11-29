@@ -13,6 +13,7 @@ const MUTED := Color("#bfd1cb")
 
 var _model: Dictionary = {}
 var _fields: Dictionary = {}
+var _title_backdrop := TextureRect.new()
 var _root := VBoxContainer.new()
 var _hud := PanelContainer.new()
 var _scene := PanelContainer.new()
@@ -32,6 +33,14 @@ func _ready() -> void:
 	resized.connect(_refresh_route_layout)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = _make_theme()
+	_title_backdrop.texture = preload("res://assets/title-woods.webp")
+	_title_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_title_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_title_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_backdrop.modulate = Color(0.63, 0.63, 0.63)
+	_title_backdrop.hide()
+	add_child(_title_backdrop)
+	_title_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_root)
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -56,6 +65,7 @@ func render(model: Dictionary) -> void:
 	if not same_screen:
 		_close_modal(false)
 	_model = model
+	_title_backdrop.visible = next_screen == "title"
 	_fields.clear()
 	_usable.clear()
 	_clear(_hud)
@@ -75,7 +85,7 @@ func render(model: Dictionary) -> void:
 			_scene.add_child(message)
 	else:
 		_scene.mouse_filter = Control.MOUSE_FILTER_STOP
-		_scene.add_theme_stylebox_override("panel", _box(INK, INK, 0))
+		_scene.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if next_screen == "title" else _box(INK, INK, 0))
 		_scene.visible = not next_screen.is_empty()
 		if _scene.visible:
 			_render_scene(model, old_values)
@@ -132,7 +142,8 @@ func _render_hud(model: Dictionary) -> void:
 		var vitals := _button(name_and_level, "status-" + str(row.get_child_count()))
 		var hp := int(player.get("hp", 0))
 		var max_hp := maxi(int(player.get("max_hp", 1)), 1)
-		vitals.text += "\n%d / %d HP" % [hp, max_hp]
+		if _model.get("screen") != "combat":
+			vitals.text += "\n%d / %d HP" % [hp, max_hp]
 		vitals.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var statuses: Array = player.get("statuses", [])
 		var short: PackedStringArray = []
@@ -143,7 +154,7 @@ func _render_hud(model: Dictionary) -> void:
 		if not short.is_empty():
 			vitals.text += "  ·  " + ", ".join(short.slice(0, 2))
 		vitals.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		vitals.tooltip_text = "\n\n".join(details)
+		vitals.tooltip_text = "%d / %d HP" % [hp, max_hp] + ("\n" + "\n\n".join(details) if not details.is_empty() else "")
 		vitals.pressed.connect(_show_status.bind(str(player.get("name", "Player")), hp, max_hp, statuses))
 		row.add_child(vitals)
 	if model.has("gold"):
@@ -184,6 +195,9 @@ func _render_scene(model: Dictionary, old_values: Dictionary) -> void:
 	var title := _label(str(model.get("title", "")), 29, GOLD)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if model.get("screen") == "title":
+		title.add_theme_color_override("font_shadow_color", INK)
+		title.add_theme_constant_override("shadow_offset_y", 2)
 	heading.add_child(title)
 	for note_key in ["subtitle", "status"]:
 		var note := str(model.get(note_key, ""))
@@ -305,7 +319,9 @@ func _show_card_choice(option: Dictionary, details: Label) -> void:
 	var card: Dictionary = option.get("card", {})
 	details.visible = not card.is_empty()
 	if details.visible:
-		details.text = "%s · %s energy\n%s" % [card.get("name", option.label), card.get("cost", ""), card.get("text", "")]
+		var cost := str(card.get("cost", ""))
+		var energy := "All remaining energy" if cost == "X" else "%s energy" % cost
+		details.text = "%s · %s\n%s" % [card.get("name", option.label), energy, card.get("detail", card.get("text", ""))]
 
 
 func _mark_card(chosen: bool, card: BaseButton) -> void:

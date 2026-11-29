@@ -1,5 +1,58 @@
 # Crittercards roadmap and coordination
 
+## November 29 playtest follow-up
+
+This work follows the 15-minute playtest of menu navigation, the Daily Challenge, combat, rewards, and score posting. The production baseline from [PR #78](https://github.com/dataders/crittercards/pull/78) has a five-fight Daily Challenge, act boss perks, and route recruitment hints. Regular campaigns already have native Godot route and reward screens. Daily Challenge combat runs in Godot, with browser screens for setup and between fights.
+
+### 1. Keep the Daily Challenge in Godot
+
+- [ ] Launch to a Godot main menu and put the Challenge entry screen inside it. Before starting, show today's assigned character, starting deck or a way to inspect it, five fights, and the specific rules that affect difficulty. Update the rules text that still says 20 levels. Describe the actual encounters and constraints, including whether there is an elite or boss, when the run can establish that ahead of time.
+- [ ] Reuse the Godot act map, level selection, and reward components across campaign and challenge play. A Daily Challenge run stays in the same Godot session from start through combat, rewards, the next fight, and results. The fixed Daily route stays fixed and the verified score still comes from replaying legal actions.
+- [ ] Remove “Use browser game controls” from the normal flow. Retain a recovery path for a genuine Godot load failure. Verify both the normal launch and the failure path.
+- [ ] Reproduce the reported reward overlap in the current Challenge flow and use one card model for artwork, title, cost, and the full rules text. Check long descriptions, upgraded cards, rapid selection changes, skip, and narrow touch layouts. Selected artwork and description stay in sync, text is readable without covering artwork or other controls, and Block help appears with the relevant card or tooltip.
+
+**Release check** — From a clean browser, start the Daily Challenge, finish the first fight, inspect and claim a reward, choose the next fight, and reach a five-fight result. Repeat on desktop and narrow touch. Verify that the Godot session stays mounted and the result can be posted.
+
+### 2. Simplify the title screen and resume flow
+
+- [ ] Sketch the menu tree before implementing it. Start with **Play Game** → **Single Player**, **Co-op**, **1v1**, **Challenge**. Put **Continue** at the top level and keep a **Menu** button for secondary actions. Label local play, room-code play, and public matching by what each action does. Verify that a first-time player can find each intended mode.
+- [ ] Give the player one resumable game and one Continue action. Define how manual and automatic checkpoints write to the same slot. If a browser has both legacy saves, give the player a one-time way to choose which to keep. Starting a new game must make any replacement clear. Test migration, reload, reward decisions, and save-and-return from combat.
+- [ ] Walk through solo, shared-screen co-op, online co-op, and 1v1 entry and return paths. Keep the existing how-to-play, credits, and social functions reachable while settling their placement.
+
+### 3. Make combat and run tools easier to read
+
+- [ ] Reproduce the lethal-preview targeting issue by aiming the same action at a rival with lethal and nonlethal outcomes. A living valid target remains highlighted and selectable until the action resolves. Verify with drag and tap, including the companion move mentioned in the playtest.
+- [ ] Make the projected HP loss reflect the combined effect of resistance, Vulnerable, and Block. Show Poison on the HP bar when it would be lethal at its next tick. Compare both previews against the shared rules and resulting HP.
+- [ ] Review duplicate HP displays. Make current and max HP readable alongside the relevant bar. Try a compact crossed-swords damage intent with a text tooltip and accessible label. Preserve the matchup display, damage and incoming HP-loss previews, tooltips, and draw-pile access the tester liked.
+- [ ] Make potion pickup, inventory, and use easy to find. In the next playtest, check whether a player who sees a drop can find and use it without prompting.
+- [ ] Give the in-game menu a full-deck view. In the shop, prototype an upgraded-card preview toggle. Test whether rarity borders can replace repeated rarity labels while rules and category text remain available for hover, touch, and keyboard inspection.
+
+### 4. Reduce friction in replay and score posting
+
+- [ ] Let a returning player post with a remembered display name, with an explicit way to change it. Measure whether the next playtest can submit a score without retyping. Keep the existing replay verification and fight-count ranking while scoring policy is open.
+- [ ] Compare cold launch, a normal refresh, and the first refresh after a new Godot export. Record which engine assets transfer again and how long the menu takes to appear. Set a caching policy from that evidence and verify that an update loads compatible assets together.
+- [ ] Run another guided playtest on the deployed build. Ask a new player to start, continue, find a potion, inspect a reward, and post a result. Record the deployed commit, viewport, and where the player needed help. Use the existing Node suite, Godot scene checks, and two-client room smoke before inviting players.
+
+### Decisions to resolve during design
+
+| Decision | What the playtest established |
+| --- | --- |
+| Secondary menu placement | Leaderboard under Challenge and local/online under the relevant mode were suggestions. Decide where practice, friends, unlocks, how-to-play, and credits belong using the menu sketch. |
+| First-play tutorial | Gating modes behind the tutorial was proposed. Decide whether tutorial entry is optional before adding any gating. |
+| Challenge identity | The intro needs explicit rules. Story, elite-only encounters, and a finale are still design choices. |
+| Leaderboard policy | Re-entering a name was the pain point. Automatic posting, first-join naming, and time-based scoring need separate decisions. |
+| Save migration | The playtest calls for one resumable game. Choose how to present conflicting existing saves and when the slot updates. |
+
+### Implementation and verification
+
+The local candidate moves the title menu and Daily Challenge into Godot, consolidates campaign saves through Continue, and updates the combat and reward UI. Character and room setup still use the existing web panels. The leaderboard opens as a browser dialog over the Godot result. Ranked Challenge progress keeps its own checkpoint for replay verification.
+
+An automated Chromium player reached fight five on desktop and at 390 × 844. Both runs ended in defeat on that fight with the same Godot iframe mounted throughout. The local leaderboard accepted its replay under a remembered display name. A separate Chromium check chose between two legacy saves, consolidated to one slot, and resumed after a refresh.
+
+A cold local load transferred about 9.4 MB of WebAssembly and 11.2 MB of project data. The warm reload sent only revalidation headers for those files. Keep conditional caching and repeat the measurement after the next hosted export. The guided playtest with a new player is still pending.
+
+Source anchors from the playtest are 0:56–3:54 for menu and saves, 5:03–5:54 and 8:20–9:02 for the Godot handoff and Challenge intro, 6:10–10:04 for combat and run tools, 11:36–12:11 for rewards and forecasts, and 13:42–15:14 for Challenge identity, potions, and the leaderboard.
+
 ## November 28 playtest recovery
 
 The combat-rules PR and stacked Godot PR restore the playtest build. The manual-save cleanup can ship independently. Priorities are reliable actions, choices players can understand, and combat results they can account for.
