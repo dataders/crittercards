@@ -62,6 +62,89 @@ for (const [description, changed, retry] of [
   });
 }
 
+test('a watching seat adopts the restored revision and ignores a delayed action reply', { timeout: 5000 }, async (t) => {
+  const original = { code: 'ROOM', seat: 1, instanceId: 'original', revision: 13, state };
+  const restored = { ...original, instanceId: 'restored', revision: 11, state: { phase: 'route' } };
+  const oldReply = { ...original, revision: 14, state: { phase: 'camp' } };
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method === 'POST') return pending.promise;
+    return Response.json(reads++ === 0 ? original : restored);
+  });
+  const room = await resumeRoom('ROOM', 'test-seat');
+  const action = room.act({ type: 'draft', ...incomingPick });
+  t.after(() => pending.resolve(Response.json(oldReply)));
+  const updated = new Promise((resolve, reject) => t.after(room.watch(resolve, reject)));
+  assert.deepEqual(await updated, restored);
+  pending.resolve(Response.json(oldReply));
+  await action;
+  assert.equal(room.revision, 11);
+  assert.equal(room.instanceId, 'restored');
+  assert.equal(room.state.phase, 'route');
+});
+
+test('a stale setup action is never retried after switching room instances', async (t) => {
+  const original = {
+    code: 'ROOM', seat: 1, instanceId: 'original', revision: 12, state: null,
+    picks: ['fox', 'hare'], companions: [null, null], deck: null,
+  };
+  const restored = { ...original, instanceId: 'restored', revision: 13 };
+  const actions = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method === 'GET') return Response.json(original);
+    actions.push(JSON.parse(options.body));
+    return actions.length === 1
+      ? Response.json({ message: 'The room changed.', snapshot: restored }, { status: 409 })
+      : Response.json({ ...restored, revision: 14 });
+  });
+  const room = await resumeRoom('ROOM', 'test-seat');
+  const action = { type: 'deck' };
+  await assert.rejects(room.act(action), { status: 409 });
+  assert.deepEqual(actions, [{ revision: 12, instanceId: 'original', action }]);
+  assert.equal(room.instanceId, 'restored');
+  assert.equal(room.revision, 13);
+});
+
+test('a late expired poll from before recovery does not disconnect the restored room', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const original = { code: 'ROOM', seat: 1, instanceId: 'original', revision: 12, state: null };
+  const restored = { ...original, instanceId: 'restored', revision: 10 };
+  const advanced = { ...restored, revision: 11 };
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, { method }) => {
+    if (method === 'POST') {
+      return Response.json({ message: 'The room changed.', snapshot: restored }, { status: 409 });
+    }
+    reads += 1;
+    if (reads === 1) return Response.json(original);
+    if (reads === 2) {
+      started.resolve();
+      return pending.promise;
+    }
+    return Response.json(advanced);
+  });
+  const room = await resumeRoom('ROOM', 'test-seat');
+  const errors = [];
+  const resumedPolling = new Promise((resolve) => {
+    t.after(room.watch((snapshot) => {
+      if (snapshot.revision === advanced.revision) resolve(snapshot);
+    }, (error) => errors.push(error.status)));
+  });
+  t.mock.timers.tick(0);
+  await started.promise;
+  await assert.rejects(room.act({ type: 'deck' }), { status: 409 });
+  assert.equal(room.instanceId, 'restored');
+
+  pending.resolve(Response.json({ message: 'This room has expired.' }, { status: 410 }));
+  await new Promise(setImmediate);
+  t.mock.timers.tick(800);
+  assert.deepEqual(await resumedPolling, advanced);
+  assert.deepEqual(errors, []);
+});
+
 test('an unchanged conditional poll clears a temporary connection error', { timeout: 5000 }, async (t) => {
   const snapshot = { code: 'ROOM', seat: 1, revision: 12, state };
   const tag = 'W/"ROOM:1:12"';

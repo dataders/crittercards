@@ -1837,6 +1837,7 @@ function attachRoom(room) {
   ui.savedRunOrigin = null;
   ui.savedRecruitSeat = null;
   let latestState = room.state;
+  let latestInstance = room.instanceId;
   let deferredRender;
   writeStorage(sessionStorage, roomKey, { code: room.code, token: room.token });
   acceptState(latestState, null);
@@ -1859,6 +1860,15 @@ function attachRoom(room) {
 
   ui.stopWatching = room.watch(() => {
     if (ui.room !== room) return;
+    if (room.instanceId !== latestInstance) {
+      clearAttackDrag();
+      setAimedMove();
+      godotAim = null;
+      godotRecoveryOpen = false;
+      if (latestState?.phase === 'combat') godotDelivery?.('{"active":false,"run_ui":{}}');
+      latestInstance = room.instanceId;
+      latestState = null;
+    }
     acceptState(room.state, latestState);
     latestState = room.state;
     ui.error = '';
