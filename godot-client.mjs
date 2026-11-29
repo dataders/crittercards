@@ -9,7 +9,7 @@ import {
 } from './data.mjs';
 import { readStorage, writeStorage } from './storage.mjs';
 import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, recoverRoom, resumeRoom } from './transport.mjs';
-import { art, battleCardViews, escape, intentBadgeAmount, intentLabel, titleScreen } from './views.mjs';
+import { art, battleCardViews, escape, intentBadgeAmount, intentLabel, regularLevelProgress, titleScreen } from './views.mjs';
 import { createTutorial } from './tutorial.mjs';
 import { createAudioController } from './audio.mjs';
 
@@ -335,6 +335,7 @@ function render() {
       const { actIndex, level, bossLevel } = campaignPosition(next.encounter, next.shortCampaign);
       const routes = routesForCampaignLevel(next.encounter, next.shortCampaign).filter(({ id }) => id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(next.encounter)));
       controls.innerHTML = `<h1>${escape(ACTS[actIndex].name)} · Level ${level}</h1>
+        <p>${regularLevelProgress(next)}</p>
         <p>${bossLevel ? 'A Mystery reward comes before the required boss fight.' : 'A Mystery reward skips this fight.'}</p>
         <div class="choices">${routes.map((route) => button(route.id === 'mystery' ? '? Mystery · 50% reward' :
           `${route.name} · ${route.difficulty}`, 'route', route.id, seat() !== 0)).join('')}

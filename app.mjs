@@ -12,7 +12,7 @@ import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
 import { advanceSoloRewardSave, backupLimit, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
-import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, titleScreen, trailLocation } from './views.mjs';
+import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
 
@@ -762,7 +762,7 @@ function trailMap(state) {
     ${recruitment()}
     <section class="trail-xp" aria-label="Level progress">
       <div class="trail-xp-meters">${state.players.map((_, seat) => levelMeter(state, seat, { showName: state.players.length > 1 })).join('')}</div>
-      <p>${state.daily ? 'Defeat rivals in an Elite fight to earn XP.' : 'Win three regular fights or beat an Elite to level up.'}</p>
+      <p>${regularLevelProgress(state)}</p>
     </section>
     ${ui.room?.seat === 1 ? '<p class="muted trail-wait">Player 1 chooses the next stop.</p>' : ''}
     <ol class="trail-ladder current-route" aria-label="Current route" start="${currentIndex + 1}">${renderLevel(routesForCampaignLevel(state.encounter, state.shortCampaign), currentIndex)}</ol>
