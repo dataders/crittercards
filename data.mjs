@@ -671,7 +671,8 @@ export function campaignActEncounters(actIndex, shortCampaign) {
 export function campaignPosition(encounter, shortCampaign) {
   const position = trailPosition(encounter);
   if (!shortCampaign) return position;
-  return { ...position, level: shortActEncounters.indexOf(position.level - 1) + 1 };
+  const level = shortActEncounters.indexOf(position.level - 1) + 1;
+  return level ? { ...position, level } : position;
 }
 
 export function campaignBattleTitle(state, title) {

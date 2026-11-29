@@ -1,7 +1,7 @@
 import { createTutorial } from './tutorial.mjs';
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, CARD_UNLOCKS, BASE_CARDS, startingLibraryFor,
-  ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter, jumpDevBattle,
+  ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter, jumpDevBattle, migrateCampaignRun,
   ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth, previewMoveDamage,
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
@@ -2484,15 +2484,20 @@ document.addEventListener('click', async (event) => {
     ui.stopWatching?.();
     writeStorage(sessionStorage, roomKey, null);
     ui.room = null;
-    ui.run = saved.state;
+    const migrated = migrateCampaignRun(saved.state);
+    const converted = migrated !== saved.state && validateSavedRun({ ...saved, state: migrated });
+    ui.run = converted ? migrated : saved.state;
     godotAutosave = autosave;
     ui.mode = saved.state.players.length === 1 ? 'solo' : 'local';
     ui.savedRunOrigin = typeof saved.origin === 'string' ? saved.origin : 'local';
     ui.savedRecruitSeat = saved.recruitSeat ?? null;
     acceptState(ui.run, null);
     Object.assign(ui, savedRewardChoices(saved));
+    if (converted && !autosave && !writeStorage(localStorage, saveKey, { ...saved, state: migrated })) {
+      ui.error = 'Could not write the updated save. Your original save is still available.';
+    }
     ui.scrollToTop = true;
-    ui.notice = 'Saved game loaded.';
+    ui.notice = converted ? 'Saved game moved to the 30-level campaign.' : 'Saved game loaded.';
     startMusic(ui.run);
     render();
     return;

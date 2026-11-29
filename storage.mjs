@@ -191,9 +191,9 @@ export function validateSavedRun(saved) {
         mystery.kind === 'potion' ? !isPotion(mystery.id) :
           mystery.kind !== 'mutation' || !parseRecruitKey(mystery.id)?.mutation))) return false;
   const onTrail = (level) => campaignActEncounters(trailPosition(level).actIndex, state.shortCampaign).includes(level);
-  if ((state.shortCampaign !== undefined && (state.shortCampaign !== true || state.daily || !onTrail(encounter))) ||
+  if ((state.shortCampaign !== undefined && (state.shortCampaign !== true || state.daily || (phase === 'route' && !onTrail(encounter)))) ||
       !Array.isArray(path) || path.length !== encounter + Number(inEncounter) ||
-      !path.every((id, level) => !onTrail(level) ? id === null : id === SKIP_FIGHT_ROUTE ? level < encounter && !trailPosition(level).bossLevel &&
+      !path.every((id, level) => id === null ? !onTrail(level) && level < encounter : id === SKIP_FIGHT_ROUTE ? level < encounter && !trailPosition(level).bossLevel &&
         (state.visitedShops.includes(level) || state.visitedCamps?.includes(level)) :
         TRAIL[level].some((route) => route.id === id)) ||
       !isList(enemies, (enemy) => validEnemy(enemy, players.length)) ||
