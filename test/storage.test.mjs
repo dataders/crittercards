@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { advanceDuelFlip, applyAction, createDuel, createRun, migrateCampaignRun, MERCHANTS, TRAIL } from '../game.mjs';
+import { advanceDuelFlip, applyAction, createDuel, createRun, jumpDevBattle, migrateCampaignRun, MERCHANTS, TRAIL } from '../game.mjs';
 import { DAILY_LEVELS, SKIP_FIGHT_ROUTE } from '../data.mjs';
-import { advanceSoloRewardSave, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, restoreSaveBackup, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
+import { advanceManualDecisionSave, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, restoreSaveBackup, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
 
 const saved = (state) => JSON.parse(JSON.stringify({ version: 1, state }));
 const apply = (state, action) => applyAction(state, { player: 0, ...action });
@@ -150,9 +150,9 @@ test('claiming either solo reward advances its matching save and clears pending 
     const route = apply(reward, { type: 'draft', perkId: 'keen', ...(choice === 'skip' ? {} : { cardId: choice }) });
     assert.equal(route.phase, 'route');
     assert.ok(writeStorage(storage, saveKey, checkpoint));
-    assert.ok(advanceSoloRewardSave(storage, reward, route, 'other'));
+    assert.ok(advanceManualDecisionSave(storage, reward, route, 'other'));
     assert.deepEqual(savedRunStatus(storage).saved, checkpoint);
-    assert.ok(advanceSoloRewardSave(storage, reward, route, 'local'));
+    assert.ok(advanceManualDecisionSave(storage, reward, route, 'local'));
     assert.deepEqual(savedRunStatus(storage).saved, {
       ...checkpoint, state: saved(route).state, perks: [null, null], hardPerks: [null, null], drafts: [null, null],
     });
@@ -179,7 +179,7 @@ test('previously earned legacy rewards and the final Elite reward can be resumed
       assert.equal(next.phase, 'victory');
       const items = new Map([[saveKey, JSON.stringify(checkpoint)]]);
       const storage = { getItem: (key) => items.get(key) ?? null, removeItem: (key) => items.delete(key) };
-      assert.ok(advanceSoloRewardSave(storage, reward, next, 'local'));
+      assert.ok(advanceManualDecisionSave(storage, reward, next, 'local'));
       assert.deepEqual(savedRunStatus(storage), {});
     }
   }
@@ -236,4 +236,65 @@ test('campaign migration preserves progress and finishes encounters already unde
   assert.equal(next.encounter, 19);
   assert.equal(next.phase, 'route');
   assert.ok(validateSavedRun(saved(next)));
+});
+
+test('confirmed merchant purchases remain sold when either mode reopens a manual save', () => {
+  for (const team of [['fox'], ['fox', 'hare']]) {
+    const shop = jumpDevBattle(createRun(team, 121, undefined, undefined, { shortCampaign: true }), 4, 1, { scene: 'merchant' });
+    shop.gold = 100;
+    const { id: cardId, price } = MERCHANTS[shop.encounter].stock[0];
+    const player = team.length - 1;
+    const buy = { type: 'buy', player, cardId };
+    const purchased = applyAction(shop, buy);
+    const records = new Map();
+    const storage = {
+      getItem: (key) => records.get(key) ?? null,
+      setItem: (key, value) => records.set(key, value),
+    };
+
+    assert.ok(writeStorage(storage, saveKey, saved(shop)));
+    assert.ok(advanceManualDecisionSave(storage, shop, purchased, 'local'));
+    const reopened = savedRunStatus(storage).saved.state;
+    assert.equal(reopened.gold, 100 - price);
+    assert.deepEqual(reopened.players[player].deck, [...shop.players[player].deck, cardId]);
+    assert.throws(() => applyAction(reopened, buy), /unavailable/);
+
+    // An earlier copy of the shop cannot overwrite later decisions.
+    const other = applyAction(shop, { ...buy, cardId: MERCHANTS[shop.encounter].stock[1].id });
+    assert.ok(advanceManualDecisionSave(storage, shop, other, 'local'));
+    assert.deepEqual(savedRunStatus(storage).saved.state, reopened);
+  }
+});
+
+test('a shared-screen checkpoint retains each confirmed camp and reward choice', () => {
+  const team = createRun(['fox', 'hare'], 121, undefined, undefined, { shortCampaign: true });
+  const camp = jumpDevBattle(team, 3, 1, { scene: 'camp' });
+  const upgrade = { type: 'camp', player: 0, choice: 'upgrade', cardIndex: 0 };
+  const records = new Map();
+  const storage = {
+    getItem: (key) => records.get(key) ?? null,
+    setItem: (key, value) => records.set(key, value),
+  };
+  assert.ok(writeStorage(storage, saveKey, saved(camp)));
+  assert.ok(advanceManualDecisionSave(storage, camp, applyAction(camp, upgrade), 'local'));
+  const reopenedCamp = savedRunStatus(storage).saved.state;
+  assert.deepEqual(reopenedCamp.campChoices, ['upgrade', null]);
+  assert.equal(reopenedCamp.players[0].deck[0], 'strike+');
+  assert.throws(() => applyAction(reopenedCamp, upgrade), /already rested/);
+  const next = applyAction(reopenedCamp, { type: 'camp', player: 1, choice: 'heal' });
+  assert.ok(advanceManualDecisionSave(storage, reopenedCamp, next, 'local'));
+  assert.deepEqual(savedRunStatus(storage).saved.state, saved(next).state);
+
+  const reward = jumpDevBattle(team, 1, 1, { scene: 'reward' });
+  const [first, second] = reward.rewardOptions.map(([id]) => id);
+  assert.ok(writeStorage(storage, saveKey, { ...saved(reward), drafts: [first, second] }));
+  const draft = { type: 'draft', player: 0, cardId: first };
+  assert.ok(advanceManualDecisionSave(storage, reward, applyAction(reward, draft), 'local'));
+  const reopened = savedRunStatus(storage).saved;
+  assert.deepEqual(reopened.drafts, [null, second]);
+  assert.equal(reopened.state.rewardPicks[0].cardId, first);
+  assert.throws(() => applyAction(reopened.state, draft), /already claimed/);
+  const route = applyAction(reopened.state, { ...draft, player: 1, cardId: second });
+  assert.ok(advanceManualDecisionSave(storage, reopened.state, route, 'local'));
+  assert.deepEqual(savedRunStatus(storage).saved.state, saved(route).state);
 });

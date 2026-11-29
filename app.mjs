@@ -14,7 +14,7 @@ import { captureCombatActors, freshCombatEffects, playCombatEffects } from './co
 import { createAudioController } from './audio.mjs';
 import { watchGodotLoad } from './godot-loader.mjs';
 import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
-import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
+import { advanceManualDecisionSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, isUnavailableRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
@@ -1928,14 +1928,14 @@ function dispatch(action) {
   }
   try {
     const previous = ui.run;
-    ui.run = applyAction(previous, action);
+    const next = applyAction(previous, action);
+    if (['draft', 'camp', 'buy', 'buyPotion', 'removeCard'].includes(action.type) &&
+        !advanceManualDecisionSave(localStorage, previous, next, ui.savedRunOrigin ?? 'local')) {
+      throw new Error('Could not write this choice to the saved game. Please try again.');
+    }
+    ui.run = next;
     if (previous.daily && Array.isArray(previous.dailyActions)) ui.run.dailyActions.push(action);
     acceptState(ui.run, previous);
-    if (action.type === 'draft' && previous.players.length === 1 && ['route', 'victory'].includes(ui.run.phase)) {
-      if (!advanceSoloRewardSave(localStorage, previous, ui.run, ui.savedRunOrigin ?? 'local')) {
-        ui.error = 'Reward claimed. This browser could not update your saved game.';
-      }
-    }
   } catch (error) {
     ui.error = error.message;
   }
