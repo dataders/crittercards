@@ -973,7 +973,7 @@ const trials = [
   {
     name: 'The Floodgate',
     trainer: 'Floodgate Keeper',
-    rule: `The lightly shielded rival surges after two attacks or at round end. Fully block one hit to strip both rivals’ Block and make them Vulnerable. Aim both attacks at the surging rival. If nobody fully blocks, the recoil deals ${FLOODGATE_RECOIL_PERCENT}% max HP to both rivals through Block.`,
+    rule: `The lightly shielded rival surges after two attacks or at round end. Fully block one hit to strip both rivals’ Block and make them Vulnerable. Aim both attacks at the surging rival. If at least one familiar survives and no hit is fully blocked, recoil deals ${FLOODGATE_RECOIL_PERCENT}% max HP to each living rival through Block.`,
     rewards: ['undertow'],
     healthScale: 1.55,
     openingBlock: (openingMove, step) => openingMove === 'guard' ? 32 + 12 * step : 12 + 3 * step,

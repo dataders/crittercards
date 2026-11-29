@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceDuelFlip, applyAction, createDuel, createRun, getCardDescription, previewMoveDamage, previewRoundDamage } from '../game.mjs';
-import { draftDeckHint, potionAcquisitions } from '../views.mjs';
+import { advanceDuelFlip, applyAction, createDuel, createRun, getCardDescription, getEncounter, previewMoveDamage, previewRoundDamage } from '../game.mjs';
+import { draftDeckHint, intentLabel, potionAcquisitions } from '../views.mjs';
 
 const act = (state, action) => applyAction(state, { player: 0, ...action });
 const attack = (enemy, amount) => Object.assign(enemy, { animal: 'badger', intent: { type: 'attack', amount, target: 0 } });
@@ -162,6 +162,27 @@ test('a move forecast includes the recoil it will trigger when a second attack f
   assert.ok(forecast[1 - target].hpLoss > 0);
   assert.deepEqual(forecast.map(({ hpLoss }) => hpLoss),
     second.enemies.map(({ hp }, index) => first.enemies[index].hp - hp));
+});
+
+test('Opening Surge explains that recoil requires a survivor', () => {
+  const run = createRun(['fox'], 23, undefined, undefined, { shortCampaign: true });
+  run.encounter = 24;
+  const battle = act(run, { type: 'route', routeId: 'trial' });
+  const target = battle.enemies.findIndex(({ intent }) => intent.type === 'openingSurge');
+  // A constructed lethal start keeps the seeded draw and rival stats intact.
+  battle.players[0].hp = 1;
+  const first = act(battle, { type: 'companionStrike', target });
+  const rival = first.enemies[target];
+  assert.equal(rival.intent.attacksRemaining, 1);
+  const detail = intentLabel(rival.intent, rival, first);
+  const cardIndex = first.players[0].hand.indexOf('jab');
+  assert.ok(cardIndex >= 0);
+  const after = act(first, { type: 'play', cardIndex, target });
+  assert.equal(after.phase, 'defeat');
+  assert.equal(after.log.some((entry) => entry.includes('Surge recoil costs')), false);
+  const condition = /If at least one familiar survives and no hit is fully blocked, recoil deals/;
+  assert.match(detail, condition);
+  assert.match(getEncounter(battle).subtitle, condition);
 });
 
 test('duel forecasts use the real opponent and match the tracked damage', () => {
