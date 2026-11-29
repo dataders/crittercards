@@ -7,13 +7,13 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, routesForCampaignLevel } from './data.mjs';
+import { starterCritterIds, CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, routesForCampaignLevel } from './data.mjs';
 import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
 import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
-import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
+import { actionCard, art, energyBadge, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
 
@@ -116,7 +116,6 @@ const areaScenes = [
   { id: 'canopy', image: 'drowned-canopy-battle.webp', alt: 'A flooded willow woodland with lights reflected in the water', description: 'Cross the flooded willows where lanterns glow beneath the mist.' },
   { id: 'court', image: 'thorn-court-battle.webp', alt: 'A ruined forest court surrounded by blackthorn', description: 'Enter a ruined court where blackthorn curls around the stones.' },
 ];
-const starterIds = [...Object.keys(COUSINS), ...Object.keys(CRITTER_UNLOCKS).filter((id) => CRITTER_UNLOCKS[id].kind === 'starter')];
 const { startMusic, syncSoundtrack, toggle: toggleMusic, pause: pauseMusic } = createAudioController(soundtrack, musicToggle, localStorage);
 
 function openShare(roomCode, duel = false) {
@@ -349,7 +348,7 @@ function waitingForPublicMatch(room) {
 }
 
 const savedCollection = readStorage(localStorage, collectionKey, []);
-const collection = new Set([...starterIds, ...(Array.isArray(savedCollection) ? savedCollection : [])]);
+const collection = new Set([...starterCritterIds, ...(Array.isArray(savedCollection) ? savedCollection : [])]);
 const mutationData = readStorage(localStorage, mutationCollectionKey, {});
 const variants = new Set(Array.isArray(mutationData.variants) ? mutationData.variants.filter((key) => parseRecruitKey(key)?.mutation) : []);
 const skinPreferences = new Map(Object.entries(mutationData.equipped ?? {}));
@@ -543,7 +542,7 @@ function rosterCard(critter, seat, picks, enabled) {
     <span class="critter-info">
       <strong class="critter-name">${escape(critter.name)}</strong>
       <span class="critter-role">${escape(subtitle)}</span>
-      <span class="critter-description"><strong>${escape(signature.name)}</strong> · ${signature.cost} energy<br>${escape(signature.description)}</span>
+      <span class="critter-description">${energyBadge(signature.cost)} <strong>${escape(signature.name)}</strong><br>${escape(describeCard(signature, 0, { compact: true, solo: ui.mode === 'solo' || ui.room?.duel }))}</span>
       ${locked ? `<span class="critter-badge">◆ ${escape(recruitmentHint(critter.id))}</span>` : ''}
     </span>
   </button>`;
@@ -605,18 +604,18 @@ function deckBuilder(seat, critterId, room) {
   const critter = CRITTERS[critterId];
   const signature = CARDS[critter.signature];
   const cards = room ? room.dealtDeck ?? room.deck ?? [] : startingLibraryFor(critterId);
-  const formatCard = (card) => escape(describeCard(card, 0, { solo: ui.mode === 'solo' }));
+  const formatCard = (card, compact = false) => escape(describeCard(card, 0, { solo: ui.mode === 'solo' || room?.duel, compact }));
   return `<section class="deck-builder" aria-labelledby="deck-title">
     <div class="section-heading"><h2 id="deck-title">${escape(critter.name)}’s starting deck</h2><span class="muted">${cards.length + (critter.signatureCopies ?? 2)} cards</span></div>
-    <p class="deck-signature"><strong>${escape(signature.name)} × ${critter.signatureCopies ?? 2}</strong> · ${signature.cost} energy · ${formatCard(signature)}</p>
+    <p class="deck-signature" tabindex="0" data-card-help="${formatCard(signature)}">${energyBadge(signature.cost)} <strong>${escape(signature.name)} × ${critter.signatureCopies ?? 2}</strong> · ${formatCard(signature, true)}</p>
     <div class="deck-slots">${cards.map((id) => {
       const card = CARDS[id];
-      return `<article class="battle-deck-card" data-starting-card="${escape(id)}"><strong>${escape(card.name)}</strong><span>${card.cost} energy</span><p>${formatCard(card)}</p></article>`;
+      return `<article class="battle-deck-card" tabindex="0" data-starting-card="${escape(id)}" data-card-help="${formatCard(card)}">${energyBadge(card.cost)}<strong>${escape(card.name)}</strong><p>${formatCard(card, true)}</p></article>`;
     }).join('')}</div>
     <details class="deck-library" data-view-state="deck-library" ${ui.showLibrary ? 'open' : ''}><summary>Card library · ${knownCards.size} of ${cardLibrary.length} unlocked</summary>
       <ul>${cardLibrary.map((id) => {
         const rival = ENCOUNTERS.flatMap((entry) => entry.enemies).find(({ animal }) => CARD_UNLOCKS[animal]?.includes(id));
-        return `<li><strong>${escape(CARDS[id].name)}</strong> · ${knownCards.has(id) ? formatCard(CARDS[id]) : `Defeat ${escape(rival?.name)} to unlock.`}${CAMPAIGN_DRAFT_CARDS.includes(id) ? ' · Campaign draft' : ''}</li>`;
+        return `<li>${energyBadge(CARDS[id].cost)} <strong>${escape(CARDS[id].name)}</strong> · ${knownCards.has(id) ? formatCard(CARDS[id]) : `Defeat ${escape(rival?.name)} to unlock.`}${CAMPAIGN_DRAFT_CARDS.includes(id) ? ' · Campaign draft' : ''}</li>`;
       }).join('')}</ul>
     </details>
     ${room && !room.deck ? `<div class="turn-actions">${button('Confirm deck', 'ready', { style: 'primary', disabled: ui.pending || (Object.hasOwn(COUSINS, critterId) && !room.companions[seat]) })}</div>` : ''}
@@ -888,12 +887,17 @@ function merchantShop(state) {
         </button>
         <div><h2>${escape(merchant.keeper)} <small>Shopkeeper</small></h2><p>“Welcome, travelers. Take a look before you head back into the woods.”</p></div>
       </div>
-      <p class="muted">Spend from the shared wallet. Each purchase adds one card to its buyer’s deck for this run.</p>
+      <p class="muted">Spend from the shared wallet. Drop a card on its Buy button or click the button to add it to that familiar’s deck.</p>
       <div class="shop-stock">${merchant.stock.map(({ id, price }) => {
         const card = CARDS[id];
         const sold = state.soldCards.includes(id);
-        return `<article class="shop-item"><p class="route-tag">${card.cost} energy · ${escape(card.type)}</p>
-          <h2>${escape(card.name)}</h2><p>${escape(describeCard(card, 0, { solo: state.players.length === 1 }))}</p>
+        const options = { solo: state.players.length === 1 };
+        return `<article class="shop-item">
+          <div class="shop-card-face" tabindex="0" data-card-help="${escape(describeCard(card, 0, options))}"
+            ${sold || ui.pending || state.gold < price ? '' : `data-shop-drag="${escape(id)}"`}>
+            <p class="route-tag">${energyBadge(card.cost)} ${escape(card.type)}</p>
+            <h2>${escape(card.name)}</h2><p>${escape(describeCard(card, 0, { ...options, compact: true }))}</p>
+          </div>
           <strong class="shop-price">${sold ? 'Sold' : `${price} gold`}</strong>
           ${sold ? '' : `<div class="shop-buy">${state.players.filter(({ id: seat }) => !ui.room || ui.room.seat === seat).map((player) =>
             button(`Buy for ${escape(CRITTERS[player.critterId].name)}${ui.room ? '' : ` (P${player.id + 1})`}`, 'buy', {
@@ -1090,7 +1094,7 @@ function recruitReward(state, seat, options, enabled) {
             <strong>${selected ? '✓ ' : ''}${escape(recruitName(key))} · ${escape(animal.role)}</strong>
             ${mutation ? `<span class="mutation-chip" data-mutation="${mutation}" data-collected="true">${MUTATIONS[mutation].name} skin${state.players.length > 1 ? ' · shared in co-op' : ''}</span>` : ''}
             <span>${escape(animal.animal)} · ${escape(TYPES[animal.type].name)} · ${animal.maxHp} HP</span>
-            <span><b>Signature</b> ${escape(signature.name)} · ${escape(describeCard(signature, 0, { compact: true, solo: state.players.length === 1 }))}</span>
+            <span>${energyBadge(signature.cost)} <b>Signature</b> ${escape(signature.name)} · ${escape(describeCard(signature, 0, { compact: true, solo: state.players.length === 1 }))}</span>
             <span><b>Companion</b> ${escape(COMPANION_ABILITIES[id].name)} · ${escape(getCompanionDescription(id, 0, { compact: true, solo: state.players.length === 1 }))}</span>
           </span>
         </button>`;
@@ -1466,6 +1470,7 @@ function updateGodotBattle(state, primary) {
   const card = (id, index) => ({
     id, index, name: CARDS[id].name, cost: String(CARDS[id].cost),
     text: getCardDescription(state, seat, id, { compact: true }),
+    detail: getCardDescription(state, seat, id),
     enabled: enabled && canAffordCard(CARDS[id], player.energy),
     selected: godotAim === index,
     targeted: CARDS[id].target === 'enemy',
@@ -1545,7 +1550,7 @@ if (godotMode) window.crittercardsGodot = {
     godotDelivery = callback;
     render();
   },
-  input(kind, index, target) {
+  input(kind, index, target, cardId) {
     const state = ui.room ? ui.room.state : ui.run;
     if (godotFrame.hidden || state?.phase !== 'combat') return;
     const player = combatSeat(state, ui.room);
@@ -1562,10 +1567,11 @@ if (godotMode) window.crittercardsGodot = {
     }
     if (ui.pending || !canTakeTurn(state, player) || (ui.room && ui.room.seat !== player)) return;
     const fighter = state.players[player];
-    const play = (cardIndex, target, drag = false) => {
+    const play = (cardIndex, target, draggedId) => {
       const card = CARDS[fighter.hand[cardIndex]];
       if (!card || !canAffordCard(card, fighter.energy) ||
-          (card.target === 'enemy' ? !state.enemies[target]?.hp : drag)) return;
+          (draggedId !== undefined && fighter.hand[cardIndex] !== draggedId) ||
+          (card.target === 'enemy' ? !state.enemies[target]?.hp : Number.isInteger(target) && target >= 0)) return;
       godotAim = null;
       startMusic(state);
       return dispatch({ type: 'play', player, cardIndex, target });
@@ -1575,7 +1581,7 @@ if (godotMode) window.crittercardsGodot = {
       if (!card || !canAffordCard(card, fighter.energy)) return;
       if (card.target !== 'enemy') return play(index);
       godotAim = godotAim === index ? null : index;
-    } else if (kind === 'drag') return play(index, target, true);
+    } else if (kind === 'drag') return play(index, target, cardId);
     else if (kind === 'target' && state.enemies[index]?.hp > 0) {
       if (Number.isInteger(godotAim)) return play(godotAim, index);
       if (godotAim !== 'companion' || !freeMoveAnimal(state, fighter) || fighter.companionUsed) return;
@@ -2055,6 +2061,14 @@ function carryOverDevUnlocks() {
     } else devStatus.textContent = `${CRITTERS[id].name} is unlocked in Dev Box.`;
     render();
   });
+  document.querySelector('#dev-character-selection').addEventListener('click', () => {
+    if (!devUnlocked || ui.room || ui.reconnect || ui.run?.daily) return;
+    ui.picks = [null, null];
+    ui.companions = [null, null];
+    ui.pickSeat = 0;
+    devTools.close();
+    home('solo', true);
+  });
   const devJump = document.querySelector('#dev-jump');
   function devCampaign() {
     const existing = ui.run ?? savedRunStatus(localStorage).saved?.state ?? godotSoloSaveStatus(localStorage).saved?.state;
@@ -2279,7 +2293,7 @@ function renderBattleCards(state) {
   battleDeckSummary.textContent = summary;
   battleDeckCards.innerHTML = entries.length ? entries.map(([cardId, count]) => {
     const card = CARDS[cardId];
-    return `<article class="battle-deck-card"><strong>${escape(card.name)}${count > 1 ? ` × ${count}` : ''}</strong><span>${escape(card.cost)} energy · ${escape(card.type)}</span><p>${escape(getCardDescription(state, seat, cardId))}</p></article>`;
+    return `<article class="battle-deck-card"><strong>${escape(card.name)}${count > 1 ? ` × ${count}` : ''}</strong><span>${energyBadge(card.cost)} ${escape(card.type)}</span><p>${escape(getCardDescription(state, seat, cardId))}</p></article>`;
   }).join('') : `<p class="muted">This ${label} is empty.</p>`;
 }
 
