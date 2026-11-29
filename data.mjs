@@ -1046,6 +1046,31 @@ export const TRAIL = [...openingTrail, ...laterActs.flatMap((act, index) => late
     },
   ]);
 
+// The boss stays on both routes. Its escort changes on the harder route.
+const alternateCampaignAnimals = {
+  0: ['mole', 'weasel'],
+  1: ['skunk', 'crow'],
+  19: [null, 'stag'],
+  39: [null, 'turtle'],
+  59: [null, 'bear'],
+};
+
+const campaignRoutes = TRAIL.map((routes, level) => {
+  const animals = alternateCampaignAnimals[level];
+  if (!animals) return routes;
+  return routes.map((route) => route.id === 'perilous' ? {
+    ...route,
+    enemies: route.enemies.map((enemy, index) => {
+      const animal = animals[index];
+      return animal ? { ...enemy, animal, name: CRITTERS[animal].name } : enemy;
+    }),
+  } : route);
+});
+
+export function routesForCampaignLevel(level, distinctRivals) {
+  return (distinctRivals ? campaignRoutes : TRAIL)[level];
+}
+
 const openingMerchants = {
   3: { name: 'The Lantern Peddler', stock: [{ id: 'lunge', price: 6 }, { id: 'armor', price: 9 }, { id: 'circle', price: 13 }] },
   7: { name: 'The Moon Market', stock: [{ id: 'renew', price: 10 }, { id: 'sharpen', price: 12 }, { id: 'crownfall', price: 16 }] },
@@ -1080,7 +1105,8 @@ export function isEliteRoute(route) {
 export const SKIP_FIGHT_ROUTE = 'skip-fight';
 
 export function getEncounter(state) {
-  const route = TRAIL[state.encounter].find((route) => route.id === state.path[state.encounter]);
+  const route = routesForCampaignLevel(state.encounter, state.distinctRivalLevels?.includes(state.encounter))
+    .find((route) => route.id === state.path[state.encounter]);
   if (state.practiceEnemy?.encounter !== state.encounter) return route;
   const enemy = TRAIL[state.practiceEnemy.level]?.find(({ id }) => id === state.practiceEnemy.route)?.enemies[state.practiceEnemy.index];
   return route && enemy ? { ...route, name: enemy.name, enemies: [{ ...enemy, briarHealer: undefined }] } : route;

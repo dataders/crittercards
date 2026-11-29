@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyAction, CARDS, CRITTERS, createRun, levelXp, LEVEL_UP_XP } from '../game.mjs';
+import { applyAction, CARDS, CRITTERS, createRun, grantsLevelUp, levelXp, LEVEL_UP_XP } from '../game.mjs';
 
-import { CAMPAIGN_DRAFT_CARDS, deckLibrary } from '../data.mjs';
+import { ACTS, CAMPAIGN_DRAFT_CARDS, campaignActEncounters, deckLibrary, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition } from '../data.mjs';
+import { validateSavedRun } from '../storage.mjs';
 
 const route = (state, routeId = 'steady') => applyAction(state, { type: 'route', player: 0, routeId });
 const draft = (state, choices = {}) => applyAction(state, { type: 'draft', player: 0, perkId: 'fang', ...choices });
@@ -291,4 +292,43 @@ test('all 40 new cards and their camp upgrades play at the displayed cost', () =
     assert.equal(next.players[0].hand.includes(id), false, id);
     assert.equal(next.players[0].discardPile.includes(id), !card.exhaust, id);
   }
+});
+
+test('every third regular win grants a perk to both players, independent of other stops', () => {
+  const run = createRun(['fox', 'hare'], 40, undefined, undefined, { shortCampaign: true });
+  Object.assign(run, {
+    encounter: 7,
+    path: ['steady', 'mystery', 'perilous', SKIP_FIGHT_ROUTE, 'trial', 'mystery-ambush', 'steady'],
+    visitedShops: [3],
+  });
+  assert.equal(levelXp(run, 0), 66);
+  let battle = route(run);
+  battle.players[0].hand = ['jab', 'jab'];
+  for (const enemy of battle.enemies) Object.assign(enemy, { hp: 1, block: 0 });
+  const reward = play(play(battle, 0), 0, 1);
+  assert.equal(reward.eliteReward, false);
+  assert.equal(grantsLevelUp(reward), true);
+  assert.equal(levelXp(reward, 0), 100);
+  const partial = draft(reward, { perkId: 'shell' });
+  const restored = JSON.parse(JSON.stringify({ version: 1, state: partial }));
+  assert.ok(validateSavedRun(restored));
+  assert.equal(levelXp(restored.state, 0), 0);
+  assert.equal(levelXp(restored.state, 1), 100);
+  const next = draft(restored.state, { player: 1, perkId: 'shell' });
+  assert.deepEqual(next.players.map(({ level, perks }) => [level, perks]), [[2, ['shell']], [2, ['shell']]]);
+  assert.equal(levelXp(next, 0), 0);
+});
+
+test('the two main campaign routes have different lineups and the chosen roster survives a save', () => {
+  for (const encounter of ACTS.flatMap((_, act) => campaignActEncounters(act, true))) {
+    const [standard, alternate] = routesForCampaignLevel(encounter, true);
+    const first = standard.enemies.map(({ animal }) => animal);
+    const second = alternate.enemies.map(({ animal }) => animal);
+    assert.equal(second.filter((animal) => first.includes(animal)).length,
+      Number(trailPosition(encounter).bossLevel), `encounter ${encounter}`);
+  }
+  const run = createRun(['fox'], 40, undefined, undefined, { shortCampaign: true });
+  const alternate = route(run, 'perilous');
+  assert.deepEqual(alternate.enemies.map(({ animal }) => animal), ['mole', 'weasel']);
+  assert.ok(validateSavedRun(JSON.parse(JSON.stringify({ version: 1, state: alternate }))));
 });
