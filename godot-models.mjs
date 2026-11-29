@@ -3,7 +3,7 @@ import {
   freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveDamage, previewRoundDamage, regularWinsUntilLevelUp,
 } from './game.mjs';
 import {
-  ACTS, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
+  ACTS, briarHealer, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
   COMPANION_ABILITIES, CRITTERS, getCompanionDescription, getEncounter, hardPerkOptions, hasMysteryRoute,
   isEliteRoute, levelPerkChoices, matchup, MERCHANTS, MUTATIONS, parseRecruitKey, potionPrice, POTIONS,
   POTION_LIMIT, rivalHealth, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition, TYPES,
@@ -273,6 +273,11 @@ export function buildCombatUI(state, { seat = 0, pending = false, selection = nu
       const element = TYPES[defenderType].name;
       const attackerElement = TYPES[attackType].name;
       const statuses = statusEffects(enemy);
+      const healer = enemy.hp > 0 ? briarHealer(state, enemy) : null;
+      if (healer) statuses.push({
+        key: 'ward', label: 'Briar Ward',
+        detail: `${rivalName(healer)} halves attack damage to this rival while alive. Poison bypasses the ward.`,
+      });
       if (multiplier !== 1) statuses.push({
         key: 'matchup', label: multiplier < 1 ? 'Resists ' + attackerElement : 'Weak to ' + attackerElement,
         detail: `${element} takes ×${multiplier} damage from ${attackerElement} attacks, rounded down.`,

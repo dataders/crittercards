@@ -61,6 +61,27 @@ test('native combat and inspection expose the same face and authoritative foreca
   assert.ok(option.rivals[0].intentDetail);
 });
 
+test('native combat explains Briar Ward and removes it when the healer falls', () => {
+  const route = jumpDevBattle(createRun(['tita'], 23, undefined, ['fox'], { shortCampaign: true }), 5, 1, { scene: 'route' });
+  const battle = applyAction(route, { type: 'route', player: 0, routeId: 'trial' });
+  const secretStar = battle.players[0].hand.indexOf('secretStar');
+  assert.ok(secretStar >= 0);
+  const target = battle.enemies.findIndex(({ briarHealer }) => briarHealer !== undefined);
+  const healer = battle.enemies[battle.enemies[target].briarHealer];
+  const warded = buildCombatUI(battle, { selection: secretStar }).rivals[target];
+  assert.equal(warded.forecast, 'Hit: 10 HP loss');
+  const status = warded.statuses.find(({ key }) => key === 'ward');
+  assert.equal(status?.label, 'Briar Ward');
+  assert.ok(status.detail.includes(healer.name));
+  assert.match(status.detail, /Poison bypasses/);
+
+  // Construct a fallen healer on this same draw to isolate the ward's effect.
+  Object.assign(healer, { hp: 0, intent: null });
+  const unwarded = buildCombatUI(battle, { selection: secretStar }).rivals[target];
+  assert.equal(unwarded.statuses.some(({ key }) => key === 'ward'), false);
+  assert.equal(unwarded.forecast, 'Hit: 20 HP loss');
+});
+
 test('native shop includes Charlotte, priced cards and an explanation of potions', () => {
   const state = jumpDevBattle(run(), 4, 1, { scene: 'merchant' });
   const model = buildRunUI(state);
