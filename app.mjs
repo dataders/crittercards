@@ -4,7 +4,7 @@ import {
   ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter, jumpDevBattle,
   ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth, previewMoveDamage,
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
-  advanceDuelFlip, botAction, createDuel, duelOpponent,
+  advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
 import { deckLibrary, describeCard, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection } from './data.mjs';
 import { soloGoals, soloProgressKey, updateSoloProgress } from './solo-progress.mjs';
@@ -42,6 +42,7 @@ const equipRarest = mutationIndex.querySelector('#equip-rarest');
 const equipRarestStatus = mutationIndex.querySelector('#equip-rarest-status');
 const mutationIndexAnimals = mutationIndex.querySelector('#mutation-index-animals');
 const mutationMissingOnly = mutationIndex.querySelector('#mutation-missing-only');
+const mutationExchange = mutationIndex.querySelector('#mutation-exchange');
 const shareDialog = document.querySelector('#share-dialog');
 const battleDeck = document.querySelector('#battle-deck');
 const battleDeckTitle = battleDeck.querySelector('#battle-deck-title');
@@ -60,6 +61,9 @@ const progressKey = 'crittercards.progress.v1';
 const cardKey = 'crittercards.cards.v1';
 const roomKey = 'crittercards.room.v1';
 const devCheckpointKey = 'crittercards.dev-checkpoint.v1';
+const dailyKey = 'crittercards.daily.v1';
+const duplicatePrice = 5;
+setInterval(refreshDuelClock, 250);
 let battleOpening;
 let practiceBotTimer;
 const tutorial = createTutorial({
@@ -150,9 +154,11 @@ function unlockMutationReward() {
   writeStorage(localStorage, collectionKey, [...animals]);
 }
 
-function saveMutationCollection() {
-  writeStorage(localStorage, mutationCollectionKey, {
+function saveMutationCollection(overrides = {}) {
+  return writeStorage(localStorage, mutationCollectionKey, {
+    ...readStorage(localStorage, mutationCollectionKey, {}),
     variants: [...variants], equipped: Object.fromEntries(skinPreferences),
+    ...overrides,
   });
 }
 
@@ -221,6 +227,25 @@ function unlockRecruits(state) {
   let changed = false;
   const newSkins = new Set();
   const earnedSkins = (state?.recruitedMutations ?? []).flat();
+  let creditUpdate;
+  if (state?.mutationFinds?.length) {
+    refreshMutationCollection();
+    const saved = readStorage(localStorage, mutationCollectionKey, {});
+    const seen = new Set(saved.creditedFinds ?? []);
+    let credits = saved.credits ?? 0;
+    const owned = new Set(variants);
+    for (const { encounter, key } of state.mutationFinds) {
+      if (!parseRecruitKey(key)?.mutation) continue;
+      const receipt = `${state.runId}:${encounter}:${key}`;
+      if (seen.has(receipt)) continue;
+      seen.add(receipt);
+      if (owned.has(key)) credits += 1;
+      owned.add(key);
+    }
+    if (seen.size !== (saved.creditedFinds?.length ?? 0)) {
+      creditUpdate = { credits, creditedFinds: [...seen] };
+    }
+  }
   if (earnedSkins.some((key) => !variants.has(key))) refreshMutationCollection();
   for (const key of earnedSkins) {
     const recruit = parseRecruitKey(key);
@@ -235,7 +260,7 @@ function unlockRecruits(state) {
     if (!skinPreferences.has(recruit.id)) skinPreferences.set(recruit.id, recruit.mutation);
     ui.recruits.push(key);
   }
-  if (newSkins.size) saveMutationCollection();
+  if (newSkins.size || creditUpdate) saveMutationCollection(creditUpdate);
   for (const [seat, ids] of (state?.recruited ?? []).entries()) {
     if (!ownsRecruitsFor(seat)) continue;
     for (const id of ids) {
@@ -377,6 +402,7 @@ function lobby() {
     ${!room ? button('Find a public match', 'public-match', { disabled: ui.pending }) : ''}
     ${!room && godotMode ? button('1v1 a friend', 'create-duel', { disabled: ui.pending }) : ''}
     ${!room && godotMode ? button('Find a 1v1 opponent', 'public-duel', { disabled: ui.pending }) : ''}
+    ${!room && godotMode ? button('Daily challenge', 'daily') : ''}
   </div>`;
   if (!showingSetup) return titleScreen({
     savedGame: [
@@ -423,6 +449,13 @@ function lobby() {
           <span class="muted">${room.bot ? `Bot ${room.duel ? 'opponent' : 'teammate'} · ${escape(CRITTERS[room.picks[1]].name)}` : `${room.publicMatch ? 'Public match · ' : ''}${room.joined[1] ? 'Both players joined' : 'Waiting for Player 2'}`} · You are ${playerName(room.seat)}</span>
         </div>${recoveryControls(room)}` : ''}
       ${room?.duel ? `<p>${room.publicMatch ? (room.joined[1] ? 'Opponent found. Choose your fighter.' : 'Waiting for another player in the 1v1 queue.') : 'Share the invite with a friend, then each choose a fighter.'} The fighter who goes second starts each round with 10 Block.</p>` : ''}
+      ${room?.duel && !room.publicMatch ? `<div class="turn-actions" aria-label="Duel rules">
+        ${room.seat === 0 && !room.seriesScore?.some(Boolean) ? `
+          ${button(room.bestOfThree ? 'Best of 3' : 'Single duel', 'duel-format', { disabled: ui.pending })}
+          ${button(room.balanced ? 'Balanced' : 'Full power', 'duel-balance', { disabled: ui.pending })}
+        ` : `<span>${room.bestOfThree ? 'Best of 3' : 'Single duel'} · ${room.balanced ? 'Balanced' : 'Full power'}</span>`}
+        ${room.balanced ? '<span class="muted">40 HP per fighter with caps on powerful card effects.</span>' : ''}
+      </div>` : ''}
       ${ui.mode !== 'online' || room ? `
         ${room || ui.mode === 'solo' ? '' : `<div class="seat-picker" aria-label="Choose whose character to edit">${[0, 1].map((seat) => button(
           `${playerName(seat)} · ${escape(CRITTERS[picks[seat]]?.name ?? 'Choose character')}`, 'seat', { data: `data-seat="${seat}" aria-pressed="${ui.pickSeat === seat}"` }
@@ -445,7 +478,7 @@ function trailMap(state) {
   return `<section class="area-overview" aria-labelledby="area-title">
       <img class="area-art" src="assets/${area.image}" alt="${escape(area.alt)}" width="1536" height="1024" fetchpriority="high">
       <div class="area-copy">
-        <p class="eyebrow">Act ${actIndex + 1} · Choose your route</p>
+        <p class="eyebrow">${state.daily ? `Daily challenge · ${escape(state.daily)} UTC` : `Act ${actIndex + 1} · Choose your route`}</p>
         <h1 id="area-title" tabindex="-1">${escape(act.name)}</h1>
         <p>${escape(area.description)}</p>
         <p class="area-boss">Level ${LEVELS_PER_ACT} · ${escape(act.boss)}</p>
@@ -470,15 +503,15 @@ function trailMap(state) {
   function renderLevel(routes, index) {
     const level = first + index;
     const bossLevel = index === LEVELS_PER_ACT - 1;
-    const merchant = MERCHANTS[level];
+    const merchant = !state.daily && MERCHANTS[level];
     const visited = state.visitedShops.includes(level);
-    const camp = CAMPS.includes(level);
+    const camp = !state.daily && CAMPS.includes(level);
     const campVisited = (state.visitedCamps ?? []).includes(level);
     return `<li class="trail-rung is-current" aria-current="step">
       <h2><span>${bossLevel ? '♛' : '✦'}</span> Level ${index + 1}${bossLevel ? ` · ${escape(act.boss)}` : ''}</h2>
       ${canSkipFight(state) ? `<div class="turn-actions">${skipFightButton(canLead)}</div>` : ''}
       <div class="route-options">
-        ${routes.filter(({ id }) => id !== 'mystery-ambush').map((route) => {
+        ${routes.filter(({ id }) => state.daily ? id === 'steady' : id !== 'mystery-ambush').map((route) => {
           if (route.id === 'mystery') {
             return `<div class="route-choice route-choice-mystery">
               <button type="button" class="route-option route-mystery" data-do="route" data-id="mystery" ${canLead ? '' : 'disabled'}>
@@ -637,6 +670,15 @@ function renderMutationIndex() {
   equipRarest.disabled = variants.size === 0;
   const animals = mutationAnimals;
   const kinds = Object.keys(MUTATIONS);
+  const credits = readStorage(localStorage, mutationCollectionKey, {}).credits ?? 0;
+  const missingKeys = animals.flatMap((id) => kinds.map((kind) => recruitKey(id, kind))).filter((key) => !variants.has(key));
+  const selected = mutationExchange.elements.mutation.value;
+  mutationExchange.elements.mutation.innerHTML = missingKeys.map((key) =>
+    `<option value="${key}">${escape(recruitName(key))}</option>`).join('');
+  if (missingKeys.includes(selected)) mutationExchange.elements.mutation.value = selected;
+  mutationExchange.querySelector('button').disabled = credits < duplicatePrice || !missingKeys.length;
+  mutationExchange.elements.mutation.disabled = !missingKeys.length;
+  document.querySelector('#mutation-credits').textContent = `${credits} duplicate mutation credits`;
   const odds = Object.values(MUTATIONS).map(({ name, odds }) => `${name} 1 in ${odds}`).join(', ');
   mutationIndexSummary.textContent = `${variants.size} / ${animals.length * kinds.length} mutations collected. Recruit a mutated rival to unlock its skin for everyone in co-op. Odds per rival are ${odds}. ${collection.has(MUTATION_REWARD_ANIMAL) ? 'Eclipse the dragon is unlocked.' : 'Collect every mutation to unlock Eclipse the dragon.'}`;
   mutationIndexAnimals.innerHTML = animals.map((id) => {
@@ -664,6 +706,27 @@ function renderMutationIndex() {
 }
 
 mutationMissingOnly.addEventListener('change', renderMutationIndex);
+mutationExchange.addEventListener('submit', (event) => {
+  event.preventDefault();
+  refreshMutationCollection();
+  const saved = readStorage(localStorage, mutationCollectionKey, {});
+  const key = mutationExchange.elements.mutation.value;
+  const recruit = parseRecruitKey(key);
+  if (!recruit?.mutation || variants.has(key) || !(saved.credits >= duplicatePrice)) return;
+  if (!writeStorage(localStorage, mutationCollectionKey, {
+    ...saved, variants: [...variants, key], credits: saved.credits - duplicatePrice,
+  })) {
+    equipRarestStatus.textContent = 'Could not save the mutation trade.';
+    return;
+  }
+  variants.add(key);
+  collection.add(recruit.id);
+  const animals = readStorage(localStorage, collectionKey, []);
+  writeStorage(localStorage, collectionKey, [...new Set([...animals, ...collection])]);
+  render();
+  renderMutationIndex();
+  equipRarestStatus.textContent = `${recruitName(key)} unlocked.`;
+});
 
 equipRarest.addEventListener('click', () => {
   refreshMutationCollection();
@@ -673,7 +736,7 @@ equipRarest.addEventListener('click', () => {
     return skin ? [[id, skin]] : [];
   });
   const equipped = Object.fromEntries([...skinPreferences, ...rarest]);
-  if (!writeStorage(localStorage, mutationCollectionKey, { variants: [...variants], equipped })) {
+  if (!saveMutationCollection({ equipped })) {
     equipRarestStatus.textContent = 'This browser could not save the equipped skins.';
     return;
   }
@@ -808,35 +871,68 @@ function rewards(state) {
 function duelFlipScreen(state, animate) {
   const first = state.firstSeat;
   const face = first === 0 ? 'Heads' : 'Tails';
+  const alternates = ui.room?.seriesScore?.some(Boolean);
   const fighter = (index) => `${CRITTERS[state.players[index].critterId].name} (${(ui.room?.bot || state.practiceBot) && index === 1 ? 'Bot' : playerName(index)})`;
   return `<section class="end-panel duel-flip" aria-labelledby="duel-flip-title">
     <p class="eyebrow">1v1 duel</p>
-    <h1 id="duel-flip-title" tabindex="-1">Coin flip</h1>
-    <div class="duel-coin${animate ? ' duel-coin-flip' : ''}" aria-hidden="true">${face === 'Heads' ? 'H' : 'T'}</div>
-    <p class="duel-flip-result"><strong>${face}!</strong> ${escape(fighter(first))} goes first.</p>
+    <h1 id="duel-flip-title" tabindex="-1">${alternates ? 'First turn switches' : 'Coin flip'}</h1>
+    ${alternates ? '' : `<div class="duel-coin${animate ? ' duel-coin-flip' : ''}" aria-hidden="true">${face === 'Heads' ? 'H' : 'T'}</div>`}
+    <p class="duel-flip-result">${alternates ? '' : `<strong>${face}!</strong> `}${escape(fighter(first))} goes first.</p>
     <p>${escape(fighter(1 - first))} goes second and starts each round with 10 Block.</p>
     <p role="status">Combat starts automatically.</p>
   </section>`;
+}
+
+function duelStatus(state) {
+  if (!ui.room?.duel) return '';
+  const score = ui.room.seriesScore;
+  const clock = state.phase === 'combat' && state.turnDeadline;
+  if (!score && !clock) return '';
+  return `<div class="duel-status">
+    ${score ? `<strong>Best of 3 · Player 1 ${score[0]}–${score[1]} Player 2</strong>` : ''}
+    ${clock ? `<span>Player ${state.activePlayer + 1} · <time id="duel-turn-clock"></time></span>
+      ${button('Surrender', 'duel-surrender', { disabled: ui.pending })}` : ''}
+  </div>`;
+}
+
+function refreshDuelClock() {
+  const display = document.querySelector('#duel-turn-clock');
+  if (!display) return;
+  const deadline = ui.room?.state?.turnDeadline;
+  const remaining = `${Math.max(0, Math.ceil((deadline - Date.now() - (ui.room.clockOffset ?? 0)) / 1000))}s`;
+  if (display.textContent !== remaining) display.textContent = remaining;
+}
+
+function dailySummary(state) {
+  const cleared = state.phase === 'victory' ? TRAIL.length : state.encounter;
+  return `Crittercards Daily · ${state.daily} UTC · ${CRITTERS[state.players[0].critterId].name} · ${cleared}/${TRAIL.length} levels cleared`;
 }
 
 function conclusion(state) {
   if (state.duel) {
     const won = state.winner === (ui.room?.seat ?? 0);
     const choice = ui.room?.rematch?.[ui.room.seat];
+    const seriesWinner = ui.room?.seriesScore?.indexOf(2) ?? -1;
     const rematch = ui.room || state.practiceBot ? `
       <div class="turn-actions">
-        ${button('Rematch', 'duel-rematch', { style: 'primary', disabled: ui.pending || choice === 'keep' })}
+        ${button(seriesWinner >= 0 ? 'New series' : 'Rematch', 'duel-rematch', { style: 'primary', disabled: ui.pending || choice === 'keep' })}
         ${ui.room ? button('Rematch with a different fighter', 'duel-change-fighter', { disabled: ui.pending || choice === 'change' }) : ''}
       </div>
       ${choice ? '<p role="status">Waiting for your opponent to choose a rematch.</p>' : ''}` : '';
     return `<section class="end-panel"><p class="eyebrow">1v1 duel</p>
       <h1>${won ? 'You won the duel!' : 'You lost the duel'}</h1>
       <p>${escape(CRITTERS[state.players[state.winner].critterId].name)} wins in round ${state.round}.</p>
+      ${state.duelEnd ? `<p>${won ? 'Your opponent' : 'You'} ${state.duelEnd === 'timeout' ? 'ran out of time' : 'surrendered'}.</p>` : ''}
+      ${seriesWinner >= 0 ? `<strong>${seriesWinner === ui.room.seat ? 'You won the series!' : 'Your opponent won the series.'}</strong>` : ''}
       ${godotMode ? godotBattleLog(state) : ''}
       ${rematch}
       ${button('Back to title', 'home', { style: 'secondary' })}
     </section>`;
   }
+  if (state.daily) return `<section class="end-panel">
+    <h1>Daily challenge complete</h1><p>${escape(dailySummary(state))}</p>
+    <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Back to title', 'home')}</div>
+  </section>`;
   const won = state.phase === 'victory';
   return `<section class="end-panel">
     <p class="eyebrow">${won ? 'Trail complete' : 'Run ended'}</p>
@@ -1147,7 +1243,7 @@ function render() {
   const scene = state ? runScenes[state.phase](state) : ui.reconnect
     ? `<section class="lobby-panel"><h1>Reconnect to room ${escape(ui.reconnect.code)}</h1><p>The room is not available yet. If the server restarted, Player 1 can restore it with their recovery code. Your seat is saved in this tab.</p><div class="turn-actions">${button('Retry connection', 'retry-room', { style: 'primary', disabled: ui.pending })}${button('Return to setup', 'forget-room', { disabled: ui.pending })}</div>${roomRecoveryForm()}</section>`
     : lobby();
-  const saveControl = state && (!state.duel || state.practiceBot) && !['victory', 'defeat', 'duelResult'].includes(state.phase)
+  const saveControl = state && !state.daily && (!state.duel || state.practiceBot) && !['victory', 'defeat', 'duelResult'].includes(state.phase)
     ? `<div class="save-controls">${button('Save game', 'save', { disabled: ui.pending })}<span class="muted">Saved in this browser${ui.room ? ' · resumes on one screen' : ''}</span></div>` : '';
   const nextToolsMarkup = saveControl + (state ? recoveryControls(ui.room) : '');
   if (nextToolsMarkup !== runToolsMarkup) {
@@ -1156,7 +1252,8 @@ function render() {
   }
   for (const child of [...game.children]) if (child !== godotFrame) child.remove();
   game.toggleAttribute('data-godot-combat', primaryGodot);
-  game.insertAdjacentHTML('afterbegin', `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${godotBattle ? godotBattleTools(state) : ''}${scene}</div>`);
+  game.insertAdjacentHTML('afterbegin', `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${state?.duel ? duelStatus(state) : ''}${godotBattle ? godotBattleTools(state) : ''}${scene}</div>`);
+  refreshDuelClock();
   if (godotMode) updateGodotBattle(state, primaryGodot);
   const focusedGameField = restoreViewState(game, gameView);
   const focusedToolsField = restoreViewState(runTools, toolsView);
@@ -1225,6 +1322,10 @@ function acceptState(state, previous) {
   }
   if (state?.encounter !== previous?.encounter) ui.newCards = [];
   if (state?.duel) return;
+  if (state?.daily) {
+    if (!writeStorage(localStorage, dailyKey, state)) ui.error = 'Could not save the daily challenge.';
+    return;
+  }
   updateRecruitProgress(state);
   unlockRecruits(state);
   unlockCards(state);
@@ -1392,7 +1493,7 @@ function carryOverDevUnlocks() {
     refreshMutationCollection();
     const skins = [...new Set([...variants, ...oldMutations.variants.filter((key) => parseRecruitKey(key)?.mutation)])];
     const equipped = { ...oldMutations.equipped, ...Object.fromEntries(skinPreferences) };
-    if (writeStorage(localStorage, mutationCollectionKey, { variants: skins, equipped })) refreshMutationCollection();
+    if (saveMutationCollection({ variants: skins, equipped })) refreshMutationCollection();
   }
   if (localStorage.getItem(saveKey) === null && !godotSoloSaveStatus(localStorage).saved) {
     const { saved } = savedRunStatus({ getItem: (key) => localStorage.getItem('dev-box.' + key) });
@@ -1460,7 +1561,7 @@ function carryOverDevUnlocks() {
     animals.forEach((id) => collection.add(id));
     refreshMutationCollection();
     const skins = animals.flatMap((id) => kinds.map((kind) => recruitKey(id, kind)));
-    if (writeStorage(localStorage, mutationCollectionKey, {
+    if (saveMutationCollection({
       variants: [...new Set([...variants, ...skins])],
       equipped: Object.fromEntries(skinPreferences),
     })) {
@@ -1486,7 +1587,7 @@ function carryOverDevUnlocks() {
       refreshMutationCollection();
       const key = recruitKey(id, mutation);
       const equipped = { ...Object.fromEntries(skinPreferences), [id]: mutation };
-      if (!writeStorage(localStorage, mutationCollectionKey, { variants: [...new Set([...variants, key])], equipped })) {
+      if (!saveMutationCollection({ variants: [...new Set([...variants, key])], equipped })) {
         devStatus.textContent = 'The animal was unlocked, but this browser could not save the skin.';
         render();
         return;
@@ -1610,7 +1711,7 @@ function carryOverDevUnlocks() {
   document.querySelector('#dev-save-checkpoint').addEventListener('click', () => {
     if (!devUnlocked || ui.room || ui.reconnect) return;
     try {
-      const entries = Object.fromEntries(checkpointKeys.map((key) => [key, localStorage.getItem(key)]));
+      const entries = Object.fromEntries([...checkpointKeys, dailyKey].map((key) => [key, localStorage.getItem(key)]));
       if (ui.run && validateSavedRun(savedCheckpoint(ui.run))) {
         if (godotAutosave) entries[godotSoloSaveKey] = JSON.stringify(ui.run);
         else entries[saveKey] = JSON.stringify(savedCheckpoint(ui.run));
@@ -1631,7 +1732,7 @@ function carryOverDevUnlocks() {
     if (!confirm('Restore this checkpoint and replace your current collection, progress, and saved runs?')) return;
     const previous = new Map();
     try {
-      for (const key of checkpointKeys) {
+      for (const key of Object.hasOwn(entries, dailyKey) ? [...checkpointKeys, dailyKey] : checkpointKeys) {
         previous.set(key, localStorage.getItem(key));
         if (entries[key] === null) localStorage.removeItem(key);
         else localStorage.setItem(key, entries[key]);
@@ -1764,8 +1865,8 @@ document.addEventListener('click', async (event) => {
   if (action === 'invite' && ui.room) { openShare(ui.room.code); return; }
   if (action === 'rules') { tutorial.open(); return; }
   if (action === 'dev-tools' && devAvailable) {
-    if (ui.room || ui.reconnect) {
-      ui.error = 'Leave the online room before opening Dev Box.';
+    if (ui.room || ui.reconnect || state?.daily) {
+      ui.error = state?.daily ? 'Return to the title before opening Dev Box.' : 'Leave the online room before opening Dev Box.';
       render();
       return;
     }
@@ -1874,6 +1975,27 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'online') Object.assign(ui, { mode: 'online', showSetup: true, scrollToTop: true });
+  if (action === 'daily' && !ui.room && !state) {
+    const date = new Date().toISOString().slice(0, 10);
+    const saved = readStorage(localStorage, dailyKey, null);
+    godotAutosave = false;
+    ui.mode = 'solo';
+    ui.run = saved?.daily === date ? saved : createDailyRun(date);
+    acceptState(ui.run, null);
+    startMusic(ui.run);
+    render();
+    return;
+  }
+  if (action === 'share-daily' && state?.daily) {
+    try {
+      await navigator.clipboard.writeText(dailySummary(state));
+      ui.notice = 'Daily result copied.';
+    } catch {
+      ui.notice = dailySummary(state);
+    }
+    render();
+    return;
+  }
   if ((action === 'public-match' || action === 'public-duel') && !ui.room) {
     Object.assign(ui, { mode: 'online', showSetup: true, scrollToTop: true });
     return runRemote(async () => attachRoom(await findPublicMatch({ duel: action === 'public-duel' })));
@@ -1893,6 +2015,17 @@ document.addEventListener('click', async (event) => {
     ui.companions[seat] = id;
   }
   if (action === 'ready' && ui.room) return dispatch({ type: 'deck' });
+  if ((action === 'duel-format' || action === 'duel-balance') && ui.room) {
+    return dispatch({
+      type: 'duelOptions',
+      bestOfThree: action === 'duel-format' ? !ui.room.bestOfThree : ui.room.bestOfThree,
+      balanced: action === 'duel-balance' ? !ui.room.balanced : ui.room.balanced,
+    });
+  }
+  if (action === 'duel-surrender' && ui.room && state?.phase === 'combat') {
+    if (confirm('Surrender this duel?')) return dispatch({ type: 'surrender' });
+    return;
+  }
   if ((action === 'duel-rematch' || action === 'duel-change-fighter') && state?.phase === 'duelResult') {
     if (ui.room) return dispatch({ type: 'rematch', choice: action === 'duel-rematch' ? 'keep' : 'change' });
     if (state.practiceBot && action === 'duel-rematch') {

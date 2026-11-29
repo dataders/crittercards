@@ -46,7 +46,7 @@ export function validateStartingDeck(cards, { allowLegacy = false } = {}) {
 
 export function getCardDescription(state, playerIndex, cardId, options) {
   const player = state.players[playerIndex];
-  return describeCard(CARDS[cardId], player.attackBonus + (state.phase === 'combat' ? player.strength : 0),
+  return describeCard(duelEffects(state, CARDS[cardId]), player.attackBonus + (state.phase === 'combat' ? player.strength : 0),
     { ...options, solo: state.duel || state.players.length === 1 });
 }
 
@@ -331,19 +331,28 @@ export function createRun(critterIds, seed = Date.now(), startingDecks, companio
   };
 }
 
+export function createDailyRun(date) {
+  const seed = Number(date.replaceAll('-', ''));
+  const fighters = ['fox', 'hare', 'badger', 'owl'];
+  const state = createRun([fighters[seed % fighters.length]], seed);
+  state.daily = date;
+  return state;
+}
+
 export function duelOpponent(state, seat) {
   const { critterId, hp, maxHp, block, vulnerable, frail, poison, marked } = state.players[1 - seat];
   return { animal: critterId, name: CRITTERS[critterId].name, hp, maxHp, block, vulnerable, frail, poison, marked, intent: null };
 }
 
-export function createDuel(critterIds, seed, decks, companions, now = Date.now()) {
+export function createDuel(critterIds, seed, decks, companions, now = Date.now(), { firstSeat = seed & 1, balanced = false } = {}) {
   const state = createRun(critterIds, seed, decks, companions);
   if (state.players.length !== 2) throw new Error('A duel needs two players.');
   Object.assign(state, {
-    duel: true, phase: 'duelFlip', round: 1, firstSeat: seed & 1,
+    duel: true, phase: 'duelFlip', round: 1, firstSeat, balanced,
     startsAt: now + 5000, combatEffects: [],
   });
   for (const player of state.players) {
+    if (balanced) player.hp = player.maxHp = 40;
     Object.assign(player, { strength: 0, vulnerable: 0, frail: 0, drawPile: shuffle(state, player.deck) });
   }
   return state;
@@ -386,6 +395,12 @@ function finishDuel(state, winner) {
 }
 
 function applyDuelAction(state, action) {
+  if (action.type === 'surrender' && ['duelFlip', 'combat'].includes(state.phase)) {
+    const next = structuredClone(state);
+    finishDuel(next, 1 - action.player);
+    next.duelEnd = 'surrender';
+    return next;
+  }
   if (state.phase === 'duelFlip') throw new Error('Combat starts after the coin flip.');
   if (!canTakeTurn(state, action.player)) throw new Error('Wait for your turn in the duel.');
   const next = structuredClone(state);
@@ -592,7 +607,20 @@ function dropPotion(state, enemy, seat) {
   log(state, `${critterName(player)} finds ${item.name}.`);
 }
 
+function duelEffects(state, card) {
+  if (!state.balanced) return card;
+  const capped = { ...card };
+  for (const [effect, limit] of Object.entries({
+    damage: card.cost === undefined ? 5 : card.cost === 1 ? 8 : 12,
+    block: 7, allyBlock: 4, heal: 3, guardedHeal: 3, allyHeal: 3, strength: 2,
+  })) {
+    if (card[effect] > limit) capped[effect] = limit;
+  }
+  return capped;
+}
+
 function resolveCardEffect(state, player, card, target, attackerId, reportDamage) {
+  card = duelEffects(state, card);
   const ally = (state.duel ? player : state.players[1 - player.id]) ?? player;
   const enemy = state.enemies[target];
   const guardedHeal = player.block > 0 ? card.guardedHeal ?? 0 : 0;
@@ -926,6 +954,7 @@ function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang',
       const skins = (state.recruitedMutations ??= state.players.map(() => []))[playerIndex];
       const key = recruitKey(recruitId, recruitMutation);
       if (!skins.includes(key)) skins.push(key);
+      (state.mutationFinds ??= []).push({ encounter: state.encounter, key });
     }
     const recruitName = recruitMutation ? MUTATIONS[recruitMutation].name + ' ' + CRITTERS[recruitId].name : CRITTERS[recruitId].name;
     log(state, `${critterName(player)} recruits ${recruitName}.`);
@@ -1004,6 +1033,7 @@ function revealMystery(state) {
     if (CRITTER_UNLOCKS[animal].kind !== 'starter' && !recruited.includes(animal)) recruited.push(animal);
     const skins = (state.recruitedMutations ??= state.players.map(() => []))[0];
     if (!skins.includes(id)) skins.push(id);
+    (state.mutationFinds ??= []).push({ encounter: state.encounter, key: id });
     state.mysteryReward = { kind: 'mutation', id };
     log(state, `A ${MUTATIONS[mutation].name} ${CRITTERS[animal].name} joins the pack.`);
   } else if (find < 0.5 && state.players.some(({ potions }) => (potions?.length ?? 0) < POTION_LIMIT)) {
@@ -1030,6 +1060,7 @@ export function canSkipFight(state) {
 }
 
 function chooseRoute(state, { player, routeId }) {
+  if (state.daily && routeId !== 'steady') throw new Error('The daily challenge uses the same fixed trail for everyone.');
   if (routeId === SKIP_FIGHT_ROUTE) {
     if (player !== 0) throw new Error('Player 1 chooses the route.');
     if (!canSkipFight(state)) throw new Error('Visit a merchant or finish resting at camp before continuing without a fight.');

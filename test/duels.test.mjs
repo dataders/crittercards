@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceDuelFlip, applyAction, canTakeTurn, createDuel, duelOpponent } from '../game.mjs';
+import { advanceDuelFlip, applyAction, canTakeTurn, createDailyRun, createDuel, duelOpponent } from '../game.mjs';
 import { combat } from '../views.mjs';
 
 function readyDuel(state) {
   return advanceDuelFlip(state, state.startsAt);
 }
+
+test('balanced duels normalize HP and cap Eclipse damage while full power retains it', () => {
+  for (const balanced of [false, true]) {
+    const state = readyDuel(createDuel(['dragon', 'fox'], 2, undefined, undefined, 1000, { balanced }));
+    assert.deepEqual(state.players.map(({ hp }) => hp), balanced ? [40, 40] : [70, 33]);
+    state.players[0].hand = ['eclipseNightfall'];
+    const next = applyAction(state, { type: 'play', player: 0, cardIndex: 0, target: 0 });
+    assert.ok(balanced ? next.players[1].hp >= 28 : next.players[1].hp < 10);
+  }
+});
+
+test('daily runs share a deck, encounter, and opening hand on the same UTC date', () => {
+  const day = '2026-11-28';
+  const first = createDailyRun(day);
+  const second = createDailyRun(day);
+  const steady = { type: 'route', player: 0, routeId: 'steady' };
+  assert.deepEqual(applyAction(first, steady), applyAction(second, steady));
+  assert.throws(() => applyAction(first, { ...steady, routeId: 'mystery' }), /fixed trail/);
+  assert.notEqual(createDailyRun('2026-11-29').seed, first.seed);
+});
 
 test('combat starts automatically after a five-second coin flip', () => {
   const flipped = createDuel(['fox', 'hare'], 3, undefined, undefined, 1000);
