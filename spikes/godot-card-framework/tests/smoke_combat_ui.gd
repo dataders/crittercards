@@ -9,11 +9,11 @@ class CombatFixture extends Client:
 	func _ready() -> void:
 		_mount_battle()
 
-	func _input_action(kind: String, index: int = -1, target: int = -1) -> void:
+	func _input_action(kind: String, index: int = -1, target: int = -1, card_id: String = "") -> void:
 		if kind in INSPECTION_TITLES:
-			super._input_action(kind, index, target)
+			super._input_action(kind, index, target, card_id)
 		else:
-			actions.append([kind, index, target])
+			actions.append([kind, index, target, card_id] if kind == "drag" else [kind, index, target])
 
 
 var failures := PackedStringArray()
@@ -47,12 +47,17 @@ func _exercise() -> void:
 	preview.free()
 
 	for invalid in [-1, 1, 99]:
-		battle._drag_to(Vector2.ZERO, cards[1], invalid)
-	battle._drag_to(Vector2.ZERO, cards[2], 0)
-	battle._drop_on_player(Vector2.ZERO, cards[1])
-	battle._drag_to(Vector2.ZERO, cards[1], 0)
-	battle._drop_on_player(Vector2.ZERO, cards[2])
-	_check(battle.actions == [["card", 1, -1], ["drag", 1, 0], ["drag", 2, -1]], "Only valid target and self drops dispatch")
+		battle._drag_to(Vector2.ZERO, _drag_data(cards[1]), invalid)
+	battle._drag_to(Vector2.ZERO, _drag_data(cards[2]), 0)
+	battle._drop_on_player(Vector2.ZERO, _drag_data(cards[1]))
+	battle._drag_to(Vector2.ZERO, _drag_data(cards[1]), 0)
+	battle._drop_on_player(Vector2.ZERO, _drag_data(cards[2]))
+	_check(battle.actions == [["card", 1, -1], ["drag", 1, 0, "strike"], ["drag", 2, -1, "guard"]], "Only valid target and self drops dispatch")
+
+	var stale_payload := _drag_data(cards[1])
+	stale_payload.info.id = "jab"
+	battle._drag_to(Vector2.ZERO, stale_payload, 0)
+	_check(battle.actions.size() == 3, "A drag with stale card metadata cannot submit a new card")
 
 	var compact := game.duplicate(true)
 	compact.targeting = true
@@ -97,7 +102,7 @@ func _exercise() -> void:
 		card.enabled = false
 	battle._apply_model(pending)
 	var pending_card: Card = battle.hand.cards_node.get_child(0)
-	_check(_face(pending_card).disabled and not battle._can_drag_to(Vector2.ZERO, pending_card, 0), "Pending turn blocks card input while cards move")
+	_check(_face(pending_card).disabled and not battle._can_drag_to(Vector2.ZERO, _drag_data(pending_card), 0), "Pending turn blocks card input while cards move")
 	battle._apply_model(_snapshot(["brace", "strike", "guard"], [], 1))
 	await process_frame
 	_check(_ids(battle.hand) == ["brace", "strike", "guard"] and _ids(battle.draw_pile) == ["_back"] and _ids(battle.discard).is_empty(), "Reshuffle reconciles cards across all zones")
@@ -125,6 +130,12 @@ func _exercise_secret_star(battle: CombatFixture) -> void:
 	await process_frame
 	var star: Card = battle.hand.cards_node.get_child(1)
 	var face := _face(star)
+	var variable_cost := CardFace.new()
+	battle.add_child(variable_cost)
+	variable_cost.show_card({"name": "Chorus", "cost": "X", "text": "Short rules.", "detail": "Repeat on the next living rival."})
+	_check("Spends all remaining energy" in variable_cost.tooltip_text and "Repeat on the next living rival." in variable_cost.tooltip_text,
+		"Hover and focus describe X energy and use full rules")
+	variable_cost.queue_free()
 	_check(face.name_label.text == "Secret Star" and face.cost_label.text == "3" and face.illustration.texture != null, "Secret Star shows its own art, name and energy")
 	var preview: Control = face._make_drag_preview(Vector2(30, 20))
 	battle.add_child(preview)
@@ -165,11 +176,11 @@ func _exercise_secret_star(battle: CombatFixture) -> void:
 	battle.actions.clear()
 	battle._apply_model(game)
 	await process_frame
-	battle._drag_to(Vector2.ZERO, star, 1)
-	battle._drop_on_player(Vector2.ZERO, star)
+	battle._drag_to(Vector2.ZERO, _drag_data(star), 1)
+	battle._drop_on_player(Vector2.ZERO, _drag_data(star))
 	_check(battle.actions.is_empty(), "Dropping Secret Star on a defeated rival or the player spends nothing")
-	battle._drag_to(Vector2.ZERO, star, 2)
-	_check(battle.actions == [["drag", 1, 2]], "Secret Star drag submits the target and exact hand slot")
+	battle._drag_to(Vector2.ZERO, _drag_data(star), 2)
+	_check(battle.actions == [["drag", 1, 2, "secretStar"]], "Secret Star drag submits the target and exact hand slot")
 
 
 func _key(code: Key) -> void:
@@ -196,6 +207,7 @@ func _luminance(color: Color) -> float:
 
 func _exercise_touch(battle: CombatFixture) -> void:
 	var game := _snapshot(["strike", "strike", "guard", "guard", "brace"], [], 3)
+	game.hand[1].detail = "Full rules for the held strike."
 	game.compact = true
 	battle.size = Vector2(640, 1080)
 	battle._apply_model(game)
@@ -207,13 +219,46 @@ func _exercise_touch(battle: CombatFixture) -> void:
 	var card_point := card.get_global_rect().get_center()
 	_touch_mouse(battle, card_point, true)
 	battle._show_held_preview()
-	_check(battle.card_preview.visible and battle.preview_face.illustration.texture == card.illustration.texture, "Long press previews the actual card")
+	_check(battle.card_preview.visible and battle.preview_face.illustration.texture == card.illustration.texture and battle.preview_text.text == "Full rules for the held strike.", "Long press previews the actual card and full rules")
 	_touch_mouse(battle, card_point, false)
 	_check(previous_actions == battle.actions.size(), "Inspecting a card does not play it")
 	battle._close_preview()
 	_touch_mouse(battle, card_point, true)
 	_touch_mouse(battle, card_point, false)
 	_check(battle.actions.back() == ["card", 1, -1], "A subsequent tap plays the same hand slot")
+
+	var living_button: Button = battle.rivals.get_child(0)
+	var target_point := living_button.get_global_rect().get_center()
+	var dead_button: Button = battle.rivals.get_child(1)
+	var dead_point := dead_button.get_global_rect().get_center()
+	var self_point := battle.player_drop.get_global_rect().get_center()
+	previous_actions = battle.actions.size()
+	_touch_mouse(battle, card_point, true)
+	_touch_move(battle, dead_point)
+	_check(is_instance_valid(battle.touch_drag_preview) and living_button.has_theme_stylebox_override("normal"), "Touch drag shows the illustrated face and legal targets")
+	_touch_mouse(battle, dead_point, false)
+	_check(previous_actions == battle.actions.size(), "Dragging to a defeated rival cannot play the card")
+	_touch_mouse(battle, card_point, true)
+	_touch_move(battle, target_point)
+	_touch_mouse(battle, target_point, false)
+	_check(battle.actions.back() == ["drag", 1, 0, "strike"], "Touch drag submits exact card ID and target")
+	var guard: CardFace = battle.touch_cards.get_child(2)
+	var guard_point := guard.get_global_rect().get_center()
+	_touch_mouse(battle, guard_point, true)
+	_touch_move(battle, self_point)
+	_touch_mouse(battle, self_point, false)
+	_check(battle.actions.back() == ["drag", 2, -1, "guard"], "Touch support drops onto the player")
+	previous_actions = battle.actions.size()
+	_touch_mouse(battle, card_point, true)
+	_touch_move(battle, target_point)
+	var swapped := game.duplicate(true)
+	swapped.hand[1] = _make_card("guard", 1)
+	battle._apply_model(swapped)
+	_touch_mouse(battle, target_point, false)
+	_check(previous_actions == battle.actions.size() and not is_instance_valid(battle.touch_drag_preview),
+		"A changed touch slot cancels the hold and clears the ghost")
+	battle._apply_model(game)
+	await process_frame
 
 	var companion_point: Vector2 = battle.buttons.companion.get_global_rect().get_center()
 	_touch_mouse(battle, companion_point, true)
@@ -235,6 +280,16 @@ func _touch_mouse(battle: CombatFixture, position: Vector2, pressed: bool) -> vo
 	event.position = position
 	event.pressed = pressed
 	battle._input(event)
+
+
+func _touch_move(battle: CombatFixture, position: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = position
+	battle._input(motion)
+
+
+func _drag_data(card: Card) -> Dictionary:
+	return {"card": card, "info": card.card_info.duplicate(true)}
 
 
 func _check(passed: bool, message: String) -> void:

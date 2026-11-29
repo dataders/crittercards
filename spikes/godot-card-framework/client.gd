@@ -56,6 +56,10 @@ var held_kind := ""
 var companion_entry: Dictionary = {}
 var hold_start := Vector2.ZERO
 var hold_cancelled := false
+var held_card: Dictionary = {}
+var touch_drag_preview: Control
+var highlighted_drop: Control
+var touch_hand_tween: Tween
 
 
 func _ready() -> void:
@@ -142,7 +146,7 @@ func _layout() -> void:
 	_place(buttons.deck_view, Vector2(56, 70), Vector2(88, 40))
 	_place(hudson, Vector2(player_x, arena_y + 27), Vector2(115, 92))
 	_place(companion_sprite, Vector2(player_x + 55, arena_y + 75), Vector2(50, 46))
-	_place(player_drop, Vector2(player_x, arena_y + 20), Vector2(130, 111))
+	_place(player_drop, Vector2(player_x, arena_y + 20), Vector2(player_width, 148))
 	_place(labels.self_drop_hint, Vector2(player_x, arena_y), Vector2(player_width, 22))
 	_place(labels.player, Vector2(player_x, arena_y + 119), Vector2(player_width, 26))
 	_place(player_vitals, Vector2(player_x, arena_y + 148), Vector2(player_width, 20))
@@ -171,7 +175,8 @@ func _layout_touch() -> void:
 	_place(buttons.deck_view, Vector2(56, 68), Vector2(85, 42))
 	_place(hudson, Vector2(79, 105), Vector2(64, 62))
 	_place(companion_sprite, Vector2(109, 134), Vector2(37, 37))
-	_place(player_drop, Vector2(79, 104), Vector2(90, 62))
+	_place(player_drop, Vector2(94, 104), Vector2(124, 66))
+	_place(labels.self_drop_hint, Vector2(center, 156), Vector2(160, 21))
 	_place(labels.player, Vector2(center, 108), Vector2(width - 145, 24))
 	_place(player_vitals, Vector2(center, 134), Vector2(minf(width - 190, 260), 22))
 	_place(labels.incoming, Vector2(size.x - 108, 139), Vector2(188, 22))
@@ -210,6 +215,14 @@ func _set_compact_layout(enabled: bool) -> void:
 
 
 func _render_touch_hand(entries: Array) -> void:
+	if touch_entries.size() != entries.size():
+		if touch_hand_tween and touch_hand_tween.is_valid():
+			touch_hand_tween.kill()
+		touch_cards.modulate.a = 1.0
+		if not reduced_motion:
+			touch_cards.modulate.a = 0.78
+			touch_hand_tween = create_tween()
+			touch_hand_tween.tween_property(touch_cards, "modulate:a", 1.0, 0.16)
 	touch_entries = entries
 	while touch_cards.get_child_count() < entries.size():
 		var card := CardFace.new()
@@ -303,7 +316,7 @@ func _show_held_preview() -> void:
 	var is_card := held_kind == "card"
 	if is_card:
 		preview_face.show_card(info)
-	_show_preview(str(info.name), str(info.text), is_card, _hold_control(held_kind, held_index))
+	_show_preview(str(info.name), str(info.get("detail", info.get("tooltip", info.text))), is_card, _hold_control(held_kind, held_index))
 
 
 func _show_preview(title: String, detail: String, use_card: bool, origin: Control) -> void:
@@ -324,7 +337,14 @@ func _close_preview() -> void:
 
 
 func _cancel_hold() -> void:
+	if is_instance_valid(touch_drag_preview):
+		touch_drag_preview.hide()
+		touch_drag_preview.queue_free()
+		touch_drag_preview = null
+		_show_drag_targets({})
+	_set_drop_highlight(null)
 	inspect_timer.stop()
+	held_card = {}
 	held_index = -1
 	held_kind = ""
 	hold_cancelled = false
@@ -333,6 +353,7 @@ func _cancel_hold() -> void:
 func _start_hold(kind: String, index: int, position: Vector2) -> void:
 	held_index = index
 	held_kind = kind
+	held_card = touch_entries[index].duplicate(true) if kind == "card" else {}
 	hold_start = position
 	hold_cancelled = false
 	inspect_timer.start()
@@ -340,28 +361,64 @@ func _start_hold(kind: String, index: int, position: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not compact_layout or not has_combat or run_ui.has_modal():
+	if not has_combat or run_ui.has_modal():
+		return
+	if not compact_layout:
+		if event is InputEventMouseMotion and get_viewport().gui_is_dragging():
+			_set_drop_highlight(_drop_target_at(event.position, _desktop_drag_info(get_viewport().gui_get_drag_data())))
 		return
 	if event is InputEventMouseMotion and held_index >= 0 and not card_preview.visible:
-		if event.position.distance_to(hold_start) > 20.0:
-			hold_cancelled = true
-			inspect_timer.stop()
+		_move_held_pointer(event.position)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if not event.pressed and held_index >= 0:
-			var index := held_index
-			var kind := held_kind
-			var entries := _hold_entries(kind)
-			var tap := not hold_cancelled and not card_preview.visible and index < entries.size()
-			_cancel_hold()
-			get_viewport().set_input_as_handled()
-			if tap and _hold_control(kind, index).get_global_rect().has_point(event.position) and entries[index].get("enabled", true):
-				_input_action(kind, index)
-		elif event.pressed and not card_preview.visible:
+			_release_held_pointer(event.position)
+		elif event.pressed and held_index < 0 and not card_preview.visible:
 			for kind in ["companion", "potion", "card"]:
 				for index in _hold_entries(kind).size():
 					if _hold_control(kind, index).get_global_rect().has_point(event.position):
 						_start_hold(kind, index, event.position)
 						return
+
+
+func _move_held_pointer(position: Vector2) -> void:
+	if not hold_cancelled and position.distance_to(hold_start) > 20.0:
+		hold_cancelled = true
+		inspect_timer.stop()
+		if _touch_drag_info().is_empty():
+			return
+		var source: CardFace = _hold_control("card", held_index)
+		var dimensions := source.size * source.scale
+		touch_drag_preview = source._make_drag_preview(Vector2(dimensions.x * 0.5, dimensions.y + 12.0))
+		add_child(touch_drag_preview)
+		_show_drag_targets(held_card)
+	if is_instance_valid(touch_drag_preview):
+		touch_drag_preview.global_position = position
+		_set_drop_highlight(_drop_target_at(position, _touch_drag_info()))
+		get_viewport().set_input_as_handled()
+
+
+func _release_held_pointer(position: Vector2) -> void:
+	var index := held_index
+	var kind := held_kind
+	var entries := _hold_entries(kind)
+	var tap := not hold_cancelled and not card_preview.visible and index < entries.size()
+	var info := _touch_drag_info()
+	var target := _drop_target_at(position, info) if is_instance_valid(touch_drag_preview) else null
+	_cancel_hold()
+	get_viewport().set_input_as_handled()
+	if target != null:
+		_input_action("drag", index, int(target.get_meta("index", -1)), str(info.id))
+	elif tap and _hold_control(kind, index).get_global_rect().has_point(position) and entries[index].get("enabled", true):
+		_input_action(kind, index)
+
+
+func _touch_drag_info() -> Dictionary:
+	if held_kind != "card" or held_index < 0 or held_index >= touch_entries.size():
+		return {}
+	var current: Dictionary = touch_entries[held_index]
+	if not held_card.get("enabled", false) or not current.get("enabled", false) or current.id != held_card.id:
+		return {}
+	return held_card
 
 
 func _hold_entries(kind: String) -> Array:
@@ -448,11 +505,14 @@ func _update_battle(model: Dictionary) -> void:
 		potion_row.get_child(index).disabled = not last_potions[index].get("enabled", model.enabled)
 
 	if compact_layout:
-		if held_index >= 0 and held_kind == "card" and (held_index >= model.hand.size() or touch_entries[held_index].id != model.hand[held_index].id):
-			hold_cancelled = true
-			inspect_timer.stop()
+		if held_index >= 0 and held_kind == "card" and (held_index >= model.hand.size()
+			or held_card.id != model.hand[held_index].id
+			or (held_card.get("enabled", false) and not model.hand[held_index].enabled)):
+			_cancel_hold()
 		_render_touch_hand(model.hand)
 		_layout_touch()
+		if is_instance_valid(touch_drag_preview):
+			_show_drag_targets(_touch_drag_info())
 		buttons.draw_pile.text = "Draw %s" % int(model.draw)
 		buttons.discard_pile.text = "Discard %s" % model.discard.size()
 	else:
@@ -464,7 +524,7 @@ func _update_battle(model: Dictionary) -> void:
 	labels.discard.text = _pile_count(model.discard.size())
 	buttons.turn.disabled = not model.enabled
 	if get_viewport().gui_is_dragging():
-		_update_drag_targets(get_viewport().gui_get_drag_data())
+		_show_drag_targets(_desktop_drag_info(get_viewport().gui_get_drag_data()))
 
 
 func _set_battle_visible() -> void:
@@ -543,6 +603,8 @@ func _render_rivals(entries: Array) -> void:
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	var focused_index := -1
 	for child: Button in rivals.get_children():
+		if child == highlighted_drop:
+			_set_drop_highlight(null)
 		if child == focus_owner:
 			focused_index = int(child.get_meta("index", -1))
 		rivals.remove_child(child)
@@ -762,27 +824,68 @@ func _can_play(card: Card) -> bool:
 	return has_combat and hand.has_card(card) and card.card_info.get("enabled", false)
 
 
-func _can_drag_to(_pos: Vector2, card: Variant, target: int) -> bool:
-	if not card is Card or not _can_play(card) or not card.card_info.get("requiresTarget", card.card_info.get("targeted", false)):
-		return false
+func _targeted(info: Dictionary) -> bool:
+	return info.get("requiresTarget", info.get("targeted", false))
+
+
+func _desktop_drag_info(value: Variant) -> Dictionary:
+	var card: Variant = value.get("card") if value is Dictionary else null
+	if not card is Card or not is_instance_valid(card) or not _can_play(card):
+		return {}
+	var info: Variant = value.get("info")
+	return info if info is Dictionary and card.card_info == info else {}
+
+
+func _can_drag_to(_pos: Vector2, value: Variant, target: int) -> bool:
+	var info := _desktop_drag_info(value)
+	return not info.is_empty() and _targeted(info) and _living_rival(target)
+
+
+func _living_rival(target: int) -> bool:
 	for rival: Dictionary in last_rivals:
 		if int(rival.index) == target:
 			return int(rival.hp) > 0
 	return false
 
 
-func _can_drop_on_player(_pos: Vector2, card: Variant) -> bool:
-	return card is Card and _can_play(card) and not card.card_info.get("requiresTarget", card.card_info.get("targeted", false))
+func _drop_target_at(position: Vector2, info: Dictionary) -> Control:
+	if info.is_empty():
+		return null
+	if not _targeted(info):
+		for player_target: Control in [player_drop, labels.player, player_vitals]:
+			if player_target.get_global_rect().has_point(position):
+				return player_drop
+		return null
+	for target: Button in rivals.get_children():
+		if not target.disabled and target.get_global_rect().has_point(position):
+			return target
+	return null
 
 
-func _drop_on_player(pos: Vector2, card: Variant) -> void:
-	if _can_drop_on_player(pos, card):
-		_input_action("drag", int(card.card_info.index))
+func _set_drop_highlight(target: Control) -> void:
+	var highlight: Control = labels.self_drop_hint if target == player_drop else target
+	if highlighted_drop == highlight:
+		return
+	if is_instance_valid(highlighted_drop):
+		highlighted_drop.self_modulate = Color.WHITE
+	highlighted_drop = highlight
+	if highlighted_drop != null:
+		highlighted_drop.self_modulate = Color("#ffdf85")
 
 
-func _drag_to(pos: Vector2, card: Variant, target: int) -> void:
-	if _can_drag_to(pos, card, target):
-		_input_action("drag", int(card.card_info.index), target)
+func _can_drop_on_player(_pos: Vector2, value: Variant) -> bool:
+	var info := _desktop_drag_info(value)
+	return not info.is_empty() and not _targeted(info)
+
+
+func _drop_on_player(pos: Vector2, value: Variant) -> void:
+	if _can_drop_on_player(pos, value):
+		_input_action("drag", int(value.info.index), -1, str(value.info.id))
+
+
+func _drag_to(pos: Vector2, value: Variant, target: int) -> void:
+	if _can_drag_to(pos, value, target):
+		_input_action("drag", int(value.info.index), target, str(value.info.id))
 
 
 func _play(card: Card) -> void:
@@ -803,31 +906,33 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _input_action(kind: String, index: int = -1, target: int = -1) -> void:
+func _input_action(kind: String, index: int = -1, target: int = -1, card_id: String = "") -> void:
 	if card_preview.visible or run_ui.has_modal():
 		return
 	if INSPECTION_TITLES.has(kind):
 		run_ui.inspect(INSPECTION_TITLES[kind], inspections.get(kind, []))
 	elif bridge != null:
-		bridge.input(kind, index, target)
+		bridge.input(kind, index, target, card_id)
 
 
 func _notification(what: int) -> void:
 	if not has_combat or not labels.has("self_drop_hint"):
 		return
-	if what != NOTIFICATION_DRAG_BEGIN and what != NOTIFICATION_DRAG_END:
-		return
-	var dragged_card: Variant = get_viewport().gui_get_drag_data() if what == NOTIFICATION_DRAG_BEGIN else null
-	_update_drag_targets(dragged_card)
+	if what == NOTIFICATION_DRAG_BEGIN:
+		_show_drag_targets(_desktop_drag_info(get_viewport().gui_get_drag_data()))
+	elif what == NOTIFICATION_DRAG_END:
+		_show_drag_targets({})
+		_set_drop_highlight(null)
 
 
-func _update_drag_targets(dragged_card: Variant) -> void:
-	labels.self_drop_hint.visible = _can_drop_on_player(Vector2.ZERO, dragged_card)
+func _show_drag_targets(info: Dictionary) -> void:
+	var dragging := not info.is_empty()
+	labels.self_drop_hint.visible = dragging and not _targeted(info)
 	for target: Button in rivals.get_children():
 		var index := int(target.get_meta("index"))
 		var forecast: Label = target.get_meta("forecast_label")
-		var can_drop := _can_drag_to(Vector2.ZERO, dragged_card, index)
-		_set_target_glow(target, can_drop or (dragged_card == null and is_targeting and not target.disabled))
-		forecast.text = forecast.get_meta("selected_forecast") if dragged_card == null else ""
+		var can_drop := dragging and _targeted(info) and not target.disabled
+		_set_target_glow(target, can_drop or (not dragging and is_targeting and not target.disabled))
+		forecast.text = "" if dragging else forecast.get_meta("selected_forecast")
 		if bridge != null and can_drop:
-			forecast.text = str(bridge.dragForecast(int(dragged_card.card_info.index), index))
+			forecast.text = str(bridge.dragForecast(int(info.index), index, str(info.id)))

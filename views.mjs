@@ -166,7 +166,7 @@ function rivalIntent(enemy, index, state) {
 
 function clearingFamiliar(player, active, skin) {
   const { id, name } = CRITTERS[player.critterId];
-  return `<div class="clearing-familiar${active ? ' is-active' : ''}${player.hp ? '' : ' is-defeated'}" data-familiar-seat="${player.id}" data-critter="${escape(id)}">
+  return `<div class="clearing-familiar${active ? ' is-active' : ''}${player.hp ? '' : ' is-defeated'}" data-familiar-seat="${player.id}" data-critter="${escape(id)}" ${active && player.hp > 0 ? 'data-block-drop' : ''}>
     ${art(id, 'clearing-portrait', name, skin)}
     <div class="clearing-nameplate"><strong class="unit-name">${escape(name)}</strong><span class="rival-vitals">${health(player)}</span></div>
   </div>`;
@@ -255,18 +255,23 @@ export function draftDeckHint(cardId, deck) {
   return '';
 }
 
+export function energyBadge(cost) {
+  const label = cost === 'X' ? 'Spends all remaining energy' : `${cost} energy`;
+  return `<span class="card-cost" aria-label="${label}" title="${label}">${cost}</span>`;
+}
+
 export function actionCard(state, seat, cardId, index, enabled, draft = false, selectedCard) {
   const card = CARDS[cardId];
   const active = draft && selectedCard === cardId;
   const copies = draft ? state.players[seat].deck.filter((id) => id === cardId || id === cardId + '+').length : 0;
   const hint = draft ? draftDeckHint(cardId, state.players[seat].deck) : '';
-  const energyLabel = card.cost === 'X' ? 'X energy, spends all remaining energy' : `${card.cost} energy`;
   const aim = !draft && card.target === 'enemy' ? `data-aim="${escape(card.name)}" ${card.damage ? `data-move-type="${escape(CRITTERS[state.players[seat].critterId].type)}"` : ''} aria-pressed="false" aria-describedby="attack-instructions"` : '';
-  const blockDrag = !draft && card.target === 'none' && (card.block || card.allyBlock);
+  const selfDrag = !draft && card.target === 'none';
+  const blockDrag = selfDrag && (card.block || card.allyBlock);
   const emblem = blockDrag ? '⛨' : ({ attack: '⚔', support: '✦', skill: '☾' })[card.type] ?? '✦';
-  const block = blockDrag ? `data-block-drag="${escape(card.name)}" aria-describedby="attack-instructions"` : '';
-  return `<button type="button" class="play-card card-${escape(card.type)}" data-do="${draft ? 'draft-pick' : 'play'}" data-seat="${seat}" data-id="${escape(cardId)}" data-index="${index}" ${aim} ${block} ${draft ? `aria-pressed="${active}"` : ''} ${enabled ? '' : 'disabled'}>
-    <span class="card-cost" aria-label="${energyLabel}">${card.cost}</span>
+  const block = selfDrag ? `data-block-drag="${escape(card.name)}" aria-describedby="attack-instructions"` : '';
+  return `<button type="button" class="play-card card-${escape(card.type)}" data-do="${draft ? 'draft-pick' : 'play'}" data-seat="${seat}" data-id="${escape(cardId)}" data-index="${index}" data-card-help="${escape(getCardDescription(state, seat, cardId))}" ${aim} ${block} ${draft ? `aria-pressed="${active}"` : ''} ${enabled ? '' : 'disabled'}>
+    ${energyBadge(card.cost)}
     <span class="card-type">${active ? '✓ Selected · ' : ''}${blockDrag ? 'Block' : escape(card.type)}</span>
     ${draft ? '' : `<span class="card-emblem" aria-hidden="true">${emblem}</span>`}
     <strong class="card-title">${escape(card.name)}</strong>
@@ -387,7 +392,7 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
           ${button('End turn', 'end', { style: 'primary', disabled: !enabled, data: `data-seat="${seat}" title="${escape(next)}"` })}
         </div>
         ${companionControl(companionOwner, canAct, pending, state.duel || state.players.length === 1, skinFor(companionOwner.companionId, companionOwner.id))}
-        <div class="hud-instructions">${state.duel ? '' : roundDamage(state, waitingSeat ?? seat)}<p class="turn-instructions" id="attack-instructions">${!canAct ? waitingInstructions : [canAim && 'Choose a move, then a target.', canTap && 'Play Block directly.'].filter(Boolean).join(' ') || 'End your turn when you’re ready.'}</p>${button('Cancel aim', 'cancel-aim', { data: 'hidden' })}</div>
+        <div class="hud-instructions">${state.duel ? '' : roundDamage(state, waitingSeat ?? seat)}<p class="turn-instructions" id="attack-instructions">${!canAct ? waitingInstructions : [canAim && 'Choose a move, then a target.', canTap && 'Tap a support card or drop it on your familiar.'].filter(Boolean).join(' ') || 'End your turn when you’re ready.'}</p>${button('Cancel aim', 'cancel-aim', { data: 'hidden' })}</div>
         ${effects(player, 'active', 'hand-effects')}
         <div class="card-table">
           ${combatPile('draw', 'Draw', player.drawPile.length, seat)}

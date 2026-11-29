@@ -32,10 +32,11 @@ function cardIllustration(rule) {
 function cardDetails(state, seat, id) {
   const rule = CARDS[id];
   const text = getCardDescription(state, seat, id, { compact: true });
+  const detail = getCardDescription(state, seat, id);
   return {
     id, name: rule.name, title: rule.name, cost: String(rule.cost),
     text, description: text, type: rule.type, kind: rule.type, art: cardIllustration(rule),
-    tooltip: getCardDescription(state, seat, id), requiresTarget: rule.target === 'enemy',
+    detail, tooltip: detail, requiresTarget: rule.target === 'enemy',
     rarity: signatureCards.has(id.replace(/\+$/, '')) ? 'Signature' : rule.build ? 'Special' : 'Common',
   };
 }

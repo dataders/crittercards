@@ -243,12 +243,14 @@ func _can_play(card: Card) -> bool:
 	return phase == "battle" and hand.has_card(card) and energy >= card.card_info.cost
 
 
-func _can_drop_attack(_at: Vector2, card: Variant) -> bool:
-	return card is Card and card.card_info.damage > 0 and _can_play(card)
+func _can_drop_attack(_at: Vector2, value: Variant) -> bool:
+	var card: Variant = value.get("card") if value is Dictionary else null
+	return card is Card and is_instance_valid(card) and value.get("info") == card.card_info and card.card_info.damage > 0 and _can_play(card)
 
 
-func _drop_attack(_at: Vector2, card: Variant) -> void:
-	_play(card)
+func _drop_attack(at: Vector2, value: Variant) -> void:
+	if _can_drop_attack(at, value):
+		_play(value.card)
 
 
 func _play(card: Card) -> void:

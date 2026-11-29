@@ -58,6 +58,20 @@ func _check_ui() -> void:
 		_expect(ui._hud.visible and first.is_visible_in_tree(), screen + " keeps the same HUD and reachable options")
 		_expect(first.get_global_rect().end.x <= root.size.x, screen + " choice fits within the minimum viewport")
 
+	ui.render({"screen": "shop", "hud": hud, "groups": [{"options": [
+		{"id": "buy:strike", "label": "Buy Strike", "card": card},
+		{"id": "buy:other", "label": "Buy other", "card": card, "disabled": true},
+	]}]})
+	var buy: Button = _action(ui, "buy:strike")
+	var disabled_buy: Button = _action(ui, "buy:other")
+	var before_buy := actions.size()
+	ui._buy_drop(Vector2.ZERO, {"shop_action": "buy:other"}, buy, "buy:strike")
+	ui._buy_drop(Vector2.ZERO, {"shop_action": "buy:other"}, disabled_buy, "buy:other")
+	_expect(actions.size() == before_buy, "Invalid or unavailable merchant drop cannot buy")
+	ui._buy_drop(Vector2.ZERO, {"shop_action": "buy:strike"}, buy, "buy:strike")
+	buy.pressed.emit()
+	_expect(actions.slice(before_buy) == [["buy:strike", {}], ["buy:strike", {}]], "Merchant click and valid drop submit the same action")
+
 	var join := {"screen": "lobby", "key": "join", "fields": [{"id": "roomCode", "label": "Room code"}],
 		"groups": [{"options": [{"id": "join", "label": "Join"}]}]}
 	ui.render(join)

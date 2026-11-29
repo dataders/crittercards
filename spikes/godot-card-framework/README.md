@@ -4,7 +4,7 @@ The main game and `/godot` render active campaign screens in Godot, including ro
 
 The preview calls the existing JavaScript combat engine directly in solo and uses the existing room API in co-op. The Node server is authoritative for both clients in a room. The classic web client can play alongside the Godot client using the same room code. Godot solo autosaves are separate from classic solo saves. Mutation unlocks and equipped skins use the same browser collection in both clients.
 
-Tap or click a card to play it. Cards that need a target can be aimed by selecting a rival. On desktop, an attack card can also be dragged onto a rival. Potions and the companion action appear during combat.
+Tap or click a card to play it. For cards that need a target, select the card and then a living rival, or drag the card onto that rival. Drop cards that play directly onto your familiar. Hover over a card on desktop or press and hold in the compact layout to read the full rules. Blue badges show the energy cost, and X spends all remaining energy. Potions and the companion action appear during combat.
 
 ## Build
 

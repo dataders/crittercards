@@ -25,6 +25,7 @@ func show_card(info: Dictionary) -> void:
 	var title := str(info.get("name", ""))
 	var cost := str(info.get("cost", ""))
 	var rules := str(info.get("text", ""))
+	var detail := str(info.get("detail", info.get("tooltip", rules)))
 	var kind := str(info.get("type", ""))
 	var rarity := str(info.get("rarity", ""))
 	var metadata := PackedStringArray()
@@ -42,8 +43,9 @@ func show_card(info: Dictionary) -> void:
 	type_label.text = " · ".join(metadata)
 	rules_label.text = rules
 	illustration.texture = _artwork(info)
-	var description := "%s\n%s energy\n%s" % [title, cost, rules] if not cost.is_empty() else "%s\n%s" % [title, rules]
-	tooltip_text = str(info.get("tooltip", description))
+	var energy := "Spends all remaining energy" if cost == "X" else "%s energy" % cost
+	var description := "%s\n%s\n%s" % [title, energy, detail] if not cost.is_empty() else "%s\n%s" % [title, detail]
+	tooltip_text = description
 	accessibility_name = description.replace("\n", ". ")
 
 	var frame := StyleBoxFlat.new()
@@ -62,6 +64,22 @@ func show_card(info: Dictionary) -> void:
 	focus.border_color = ENERGY_FILL
 	focus.set_border_width_all(3)
 	add_theme_stylebox_override("focus", focus)
+
+
+func _make_drag_preview(at: Vector2) -> Control:
+	var preview := Control.new()
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.z_index = 100
+
+	# Godot moves the preview root to the pointer. Preserve where the player grabbed the card.
+	var face := duplicate(0) as Button
+	face.position = -at
+	face.focus_mode = Control.FOCUS_NONE
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	face.modulate = Color.WHITE
+	face.tooltip_text = ""
+	preview.add_child(face)
+	return preview
 
 
 func _build_face() -> void:

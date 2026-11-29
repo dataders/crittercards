@@ -342,6 +342,9 @@ func _render_group(body: Container, model: Dictionary, pending: bool) -> void:
 			buy.accessibility_name = detail if not detail.is_empty() else label
 			buy.pressed.connect(_submit.bind(id))
 			card_column.add_child(buy)
+			if id.begins_with("buy:") and not blocked:
+				artwork.set_drag_forwarding(_begin_shop_drag.bind(artwork, id), Callable(), Callable())
+				buy.set_drag_forwarding(Callable(), _can_buy_drop.bind(buy, id), _buy_drop.bind(buy, id))
 		else:
 			var action := _button(label + ("\n" + detail if not detail.is_empty() else ""), id)
 			action.disabled = blocked
@@ -367,6 +370,20 @@ func _values() -> Dictionary:
 		elif is_instance_valid(editor) and not field.get("readonly", false):
 			values[id] = editor.text
 	return values
+
+
+func _begin_shop_drag(at: Vector2, face: CardFace, id: String) -> Dictionary:
+	face.set_drag_preview(face._make_drag_preview(at))
+	return {"shop_action": id}
+
+
+func _can_buy_drop(_position: Vector2, value: Variant, buy: Button, id: String) -> bool:
+	return not buy.disabled and value is Dictionary and value.get("shop_action") == id
+
+
+func _buy_drop(position: Vector2, value: Variant, buy: Button, id: String) -> void:
+	if _can_buy_drop(position, value, buy, id):
+		_submit(id)
 
 
 func _submit(id: String) -> void:
@@ -441,6 +458,7 @@ func _show_status(name: String, hp: int, max_hp: int, statuses: Array) -> void:
 
 
 func _show_tooltip(card: Dictionary) -> void:
+	var rules := str(card.get("detail", card.get("tooltip", card.get("text", ""))))
 	# A tall inspection card may be cut off by the viewport. Its own tooltip still
 	# works on hover, while a click or gamepad confirm opens the full card text.
 	if _modal_kind == "cards":
@@ -449,7 +467,7 @@ func _show_tooltip(card: Dictionary) -> void:
 			_modal_body.remove_child(old_detail)
 			old_detail.queue_free()
 
-		var detail := _label("%s\n%s" % [card.get("name", ""), card.get("text", "")], 17, PAPER)
+		var detail := _label("%s\n%s" % [card.get("name", ""), rules], 17, PAPER)
 		detail.name = "CardDetails"
 		_modal_body.add_child(detail)
 		_modal_body.move_child(detail, 0)
@@ -457,7 +475,7 @@ func _show_tooltip(card: Dictionary) -> void:
 	else:
 		_open_modal(str(card.get("name", "")), "card")
 		_modal_body.add_child(_card(card))
-		_modal_body.add_child(_label(str(card.get("text", "")), 17, PAPER))
+		_modal_body.add_child(_label(rules, 17, PAPER))
 
 
 func _open_modal(title: String, kind: String) -> void:
