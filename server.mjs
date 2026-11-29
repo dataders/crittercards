@@ -135,6 +135,61 @@ function joinRoom(room, critterId, now) {
   return { ...snapshot(room, 1), token };
 }
 
+async function handleFriends(profiles, request, response, pathname) {
+  if (pathname === '/api/friends' && request.method === 'POST') {
+    const { name } = await readJson(request);
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 24) {
+      throw new RequestError(400, 'Enter a display name of 1 to 24 characters.');
+    }
+    if (profiles.size >= 5000) throw new RequestError(503, 'Friend profiles are temporarily full.');
+    let code;
+    do {
+      code = Array.from({ length: 8 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join('');
+    } while (profiles.has(code));
+    const token = randomBytes(32).toString('base64url');
+    profiles.set(code, { name: name.trim(), token, friends: new Set(), incoming: new Set(), outgoing: new Set() });
+    sendJson(response, 201, { code, token });
+    return;
+  }
+  const code = /^\/api\/friends\/([A-Z2-9]{8})$/.exec(pathname)?.[1];
+  const profile = profiles.get(code);
+  if (!profile) throw new RequestError(404, 'This friend profile is no longer available.');
+  if (request.headers.authorization !== `Bearer ${profile.token}`) throw new RequestError(403, 'This friend profile belongs to another browser.');
+
+  if (request.method === 'POST') {
+    const { action, target } = await readJson(request);
+    const other = profiles.get(target);
+    if (!other || target === code) throw new RequestError(400, 'Enter another player’s friend code.');
+    if (action === 'request') {
+      if (profile.friends.has(target)) throw new RequestError(409, 'You are already friends.');
+      if (profile.incoming.has(target)) throw new RequestError(409, 'This player has already sent you a request. Accept it below.');
+      if (profile.outgoing.size >= 30 || other.incoming.size >= 30) throw new RequestError(409, 'Too many pending friend requests.');
+      profile.outgoing.add(target);
+      other.incoming.add(code);
+    } else if (action === 'accept' || action === 'decline') {
+      if (!profile.incoming.has(target)) throw new RequestError(409, 'That friend request is no longer pending.');
+      if (action === 'accept') {
+        if (profile.friends.size >= 100 || other.friends.size >= 100) throw new RequestError(409, 'One of the friend lists is full.');
+        profile.friends.add(target);
+        other.friends.add(code);
+      }
+      profile.incoming.delete(target);
+      other.outgoing.delete(code);
+    } else if (action === 'cancel') {
+      profile.outgoing.delete(target);
+      other.incoming.delete(code);
+    } else {
+      throw new RequestError(400, 'Choose a friend action.');
+    }
+  } else if (request.method !== 'GET') {
+    throw new RequestError(405, 'Method not allowed.');
+  }
+  const list = (codes) => [...codes].map((friendCode) => ({ code: friendCode, name: profiles.get(friendCode).name }));
+  sendJson(response, 200, {
+    code, name: profile.name, friends: list(profile.friends), incoming: list(profile.incoming), outgoing: list(profile.outgoing),
+  });
+}
+
 function signedRecoveryCode(room) {
   const secret = process.env.ROOM_RECOVERY_SECRET;
   if (!secret) return undefined;
@@ -571,6 +626,7 @@ async function serveStatic(request, response, pathname) {
 
 export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LEADERBOARD_FILE } = {}) {
   const rooms = new Map();
+  const friendProfiles = new Map();
   const dailyBoard = loadDailyBoard(leaderboardFile);
   const devPassword = process.env.CRITTERCARDS_DEV_PASSWORD;
   const onRender = process.env.RENDER === 'true';
@@ -624,6 +680,10 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         await serveStatic(request, response, pathname);
         return;
       }
+      if (pathname === '/api/friends' || pathname.startsWith('/api/friends/')) {
+        await handleFriends(friendProfiles, request, response, pathname);
+        return;
+      }
 
       if (pathname === '/api/daily-leaderboard' || pathname === '/api/all-time-leaderboard') {
         await handleDailyBoard(dailyBoard, request, response, pathname === '/api/all-time-leaderboard');
@@ -665,12 +725,12 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         return;
       }
 
-      const route = /^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|actions))?$/.exec(pathname);
+      const route = /^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|actions|invite))?$/.exec(pathname);
       if (!route) throw new RequestError(404, 'Room not found.');
 
       const [, code, operation] = route;
-      const isPost = request.method === 'POST' && Boolean(operation);
-      if (!isPost && !(request.method === 'GET' && !operation)) {
+      const isPost = request.method === 'POST' && ['join', 'actions'].includes(operation);
+      if (!isPost && !(request.method === 'GET' && (!operation || operation === 'invite'))) {
         throw new RequestError(405, 'Method not allowed.');
       }
       const body = isPost ? await readJson(request) : null;
@@ -682,6 +742,10 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         throw new RequestError(410, 'This room has expired.');
       }
 
+      if (operation === 'invite') {
+        sendJson(response, 200, { duel: room.duel === true, full: Boolean(room.tokens[1] || room.bot) });
+        return;
+      }
       if (operation === 'join') {
         sendJson(response, 200, joinRoom(room, body.critterId ?? null, now));
         return;

@@ -163,6 +163,20 @@ export function dailyLeaderboard(score, allTime = false) {
   return request(path, score ? { method: 'POST', data: score } : {});
 }
 
+export function roomInvite(code) {
+  return request(`${roomPath(code)}/invite`);
+}
+
+export function createFriendProfile(name) {
+  return request('/api/friends', { method: 'POST', data: { name } });
+}
+
+export function friendProfile(profile, action) {
+  return request('/api/friends/' + encodeURIComponent(profile.code), {
+    token: profile.token, ...(action ? { method: 'POST', data: action } : {}),
+  });
+}
+
 export async function joinRoom(code, critterId) {
   return connect(await request(`${roomPath(code)}/join`, { method: 'POST', data: { critterId } }));
 }
