@@ -1,7 +1,8 @@
+import { createDevPractice, decodeBattleCode, devCampaignLevels, devPracticeOpponents, jumpDevScene } from './dev-box.mjs';
 import { createTutorial } from './tutorial.mjs';
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, CARD_UNLOCKS, BASE_CARDS, startingLibraryFor,
-  ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter, jumpDevBattle, migrateCampaignRun,
+  ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter, migrateCampaignRun,
   ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth, previewMoveDamage,
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
@@ -1934,16 +1935,6 @@ function encodeBattleCode(state) {
   return 'CC1-' + btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
 }
 
-function decodeBattleCode(code) {
-  if (!code.startsWith('CC1-') || code.length > 200000) throw new Error('Enter a valid Crittercards battle code.');
-  try {
-    const bytes = Uint8Array.from(atob(code.slice(4)), (character) => character.charCodeAt(0));
-    const state = JSON.parse(new TextDecoder().decode(bytes));
-    if (state?.phase === 'combat' && validateSavedRun({ version: 1, state })) return state;
-  } catch {}
-  throw new Error('Enter a valid Crittercards battle code.');
-}
-
 function carryOverDevUnlocks() {
   const oldCollection = readStorage(localStorage, 'dev-box.' + collectionKey, []);
   const oldMutations = readStorage(localStorage, 'dev-box.' + mutationCollectionKey, {});
@@ -2074,13 +2065,10 @@ function carryOverDevUnlocks() {
     if (!devUnlocked || ui.room || ui.reconnect) return;
     try {
       const { run, shortCampaign } = devCampaign();
-      const levels = ACTS.flatMap((_, index) => campaignActEncounters(index, shortCampaign));
-      const { scene, round, encounter } = getDestination(run, levels);
-      if (!levels.includes(encounter)) throw new Error(`Choose a level from 1 to ${levels.length}.`);
-      if (scene === 'merchant' && !Object.hasOwn(MERCHANTS, encounter)) throw new Error(`Merchant levels: ${levels.flatMap((id, index) => MERCHANTS[id] ? [index + 1] : []).join(', ')}.`);
-      if (scene === 'camp' && !CAMPS.includes(encounter)) throw new Error(`Camp levels: ${levels.flatMap((id, index) => CAMPS.includes(id) ? [index + 1] : []).join(', ')}.`);
-      const state = jumpDevBattle(run ?? createRun(['fox'], Date.now(), undefined, undefined, { shortCampaign }), encounter + 1, round, { scene });
-      loadDevRun(state, `Dev Box · Level ${levels.indexOf(encounter) + 1}`);
+      const levels = devCampaignLevels(shortCampaign);
+      const settings = getDestination(run, levels);
+      const state = jumpDevScene(run ?? createRun(['fox'], Date.now(), undefined, undefined, { shortCampaign }), settings);
+      loadDevRun(state, `Dev Box · Level ${levels.indexOf(state.encounter) + 1}`);
     } catch (error) {
       devStatus.textContent = error.message;
     }
@@ -2091,12 +2079,9 @@ function carryOverDevUnlocks() {
   devJump.addEventListener('submit', (event) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    runDevJump((_, levels) => {
-      const scene = fields.get('scene');
-      const selected = levels[Number(fields.get('level')) - 1];
-      const encounter = scene === 'boss' ? levels.find((id) => id >= selected && trailPosition(id).bossLevel) : selected;
-      return { scene, encounter, round: Number(fields.get('round')) };
-    });
+    runDevJump(() => ({
+      scene: fields.get('scene'), level: Number(fields.get('level')), round: Number(fields.get('round')),
+    }));
   });
   document.querySelector('#dev-quick-jump').addEventListener('click', (event) => {
     const scene = event.target.closest('[data-dev-jump]')?.dataset.devJump;
@@ -2106,60 +2091,35 @@ function carryOverDevUnlocks() {
       if (scene === 'mystery') {
         const destination = levels.find((index) => index >= current && hasMysteryRoute(index));
         if (destination === undefined) throw new Error('No Mystery route ahead. Choose an earlier level to revisit one.');
-        return { scene, encounter: destination, round: 1 };
+        return { scene, level: levels.indexOf(destination) + 1 };
       }
       const stops = levels.filter((id) => scene === 'merchant' ? MERCHANTS[id] : CAMPS.includes(id));
       const visited = (scene === 'merchant' ? existing?.visitedShops : existing?.visitedCamps) ?? [];
       const destination = stops.find((stop) => stop >= current && !visited.includes(stop));
       if (destination === undefined) throw new Error(`No ${scene} ahead. Choose an earlier level to revisit one.`);
-      return { scene, encounter: destination, round: 1 };
+      return { scene, level: levels.indexOf(destination) + 1 };
     });
   });
 
   const practice = document.querySelector('#dev-practice');
   practice.elements.fighter.innerHTML = Object.values(CRITTERS).filter(({ animal }) => animal)
     .map(({ id, name, animal }) => `<option value="${id}">${escape(name)} · ${escape(animal)}</option>`).join('');
-  const practiceEnemies = new Map();
-  for (const [level, routes] of TRAIL.entries()) {
-    for (const { id: route, enemies } of routes) {
-      for (const [index, enemy] of enemies.entries()) {
-        if (!practiceEnemies.has(enemy.name)) practiceEnemies.set(enemy.name, { level, route, index, boss: enemy.boss });
-      }
-    }
-  }
-  const opponents = [...practiceEnemies];
   practice.elements.opponent.innerHTML = '<option value="bot">1v1 bot</option>' +
-    opponents.map(([name, enemy], index) =>
-      `<option value="${index}">${enemy.boss ? 'Boss · ' : ''}${escape(name)}</option>`).join('');
+    [...devPracticeOpponents].map(([name, enemy]) =>
+      `<option value="${escape(name)}">${enemy.boss ? 'Boss · ' : ''}${escape(name)}</option>`).join('');
   practice.elements.opponent.selectedIndex = 1;
   practice.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!devUnlocked || ui.room || ui.reconnect) return;
     const fields = new FormData(practice);
-    const fighter = fields.get('fighter');
     const opponent = fields.get('opponent');
-    const isBot = opponent === 'bot';
-    const enemy = opponents[Number(opponent)]?.[1];
     try {
-      let state;
-      if (isBot) {
-        const duel = createDuel([fighter, fighter === 'fox' ? 'hare' : 'fox'], Date.now());
-        state = advanceDuelFlip(duel, duel.startsAt);
-        state.practiceBot = true;
-      } else {
-        state = jumpDevBattle(createRun([fighter]), enemy.level + 1, 1, { enemy });
-      }
-      const player = state.players[0];
-      const hp = fields.get('hp');
-      if (hp && Number(hp) > player.maxHp) throw new Error(`This fighter starts with at most ${player.maxHp} HP.`);
-      if (hp) player.hp = Number(hp);
-      player.block = Number(fields.get('block'));
-      player.energy = Number(fields.get('energy'));
-      if (isBot && state.activePlayer === 1) {
-        player.practiceOpening = { block: player.block, energy: player.energy };
-        player.block += 10;
-      }
-      loadDevRun(state, isBot ? 'Dev Box · Practice duel' : 'Dev Box · Practice battle');
+      const state = createDevPractice({
+        fighter: fields.get('fighter'), opponent,
+        hp: fields.get('hp') ? Number(fields.get('hp')) : undefined,
+        block: Number(fields.get('block')), energy: Number(fields.get('energy')),
+      });
+      loadDevRun(state, opponent === 'bot' ? 'Dev Box · Practice duel' : 'Dev Box · Practice battle');
     } catch (error) {
       devStatus.textContent = error.message;
     }
