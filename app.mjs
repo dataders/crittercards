@@ -53,6 +53,9 @@ let godotRecoveryOpen = false;
 let godotShopSeat = 0;
 const nativeCampaignPhases = new Set(['combat', 'route', 'camp', 'shop', 'reward']);
 let godotAutosave = false;
+let titlePage = 'title';
+let showShopUpgrades = false;
+let showActMap = false;
 const closeEffectHelp = createEffectHelp(game, document.querySelector('#effect-tooltip'));
 const runTools = document.querySelector('#run-tools');
 const browserSaveAndChoose = document.querySelector('[data-do="save-and-choose"]');
@@ -647,6 +650,69 @@ function savedRunLabel(state) {
     state.phase === 'combat' ? `Round ${state.round}` : ''].filter(Boolean).join(' · ');
 }
 
+function titleMenu() {
+  const { saved, corrupt } = savedRunStatus(localStorage);
+  const legacy = godotSoloSaveStatus(localStorage);
+  const continueAction = saved && legacy.saved ? 'title:saves' : saved ? 'continue' : legacy.saved ? 'continue-autosave' : null;
+  const choice = (id, label, description = '') => ({ id, label, description });
+  const back = choice('title:title', 'Back');
+  const pages = {
+    title: { title: 'The Hollow Trail', options: [
+      choice('title:play', 'Play Game'), ...(continueAction ? [choice(continueAction, 'Continue')] : []), choice('title:menu', 'Menu'),
+    ] },
+    play: { title: 'Play Game', options: [choice('solo', 'Single Player'), choice('title:coop', 'Co-op'),
+      ...(godotMode ? [choice('title:duel', '1v1'), choice('title:challenge', 'Challenge')] : []), back] },
+    coop: { title: 'Co-op', options: [choice('local', 'Share a screen'), choice('online', 'Play with a room code'), choice('public-match', 'Find a public co-op match'), choice('title:play', 'Back')] },
+    duel: { title: '1v1', options: [choice('create-duel', 'Invite a friend'), choice('public-duel', 'Find a 1v1 opponent'), choice('title:play', 'Back')] },
+    menu: { title: 'Menu', options: [choice('rules', 'How to play'), choice('combat-lesson', 'Combat practice'),
+      choice('mutation-index', 'Mutation index'), choice('whats-new', 'What’s new'), choice('friends', 'Friends'),
+      choice('title-settings', 'Settings and credits'),
+      ...(corrupt ? [choice('clear-save', 'Clear unreadable save')] : []),
+      ...(legacy.corrupt ? [choice('clear-autosave', 'Clear unreadable legacy save')] : []),
+      ...(saved ? [choice('discard-manual-save', 'Discard saved game')] : []), back] },
+    saves: { title: 'Choose a save to keep', subtitle: 'This browser has two older saves. Choose which one Continue should use.',
+      options: [...(saved ? [choice('continue', savedRunLabel(saved.state), 'Manual save')] : []),
+        ...(legacy.saved ? [choice('continue-autosave', savedRunLabel(legacy.saved.state), 'Godot autosave')] : []), back] },
+  };
+  if (titlePage === 'challenge' || titlePage === 'challenge-deck') {
+    const date = new Date().toISOString().slice(0, 10);
+    const { critterId, hp, deck } = createDailyRun(date).players[0];
+    if (titlePage === 'challenge-deck') {
+      const counts = new Map();
+      for (const id of deck) counts.set(id, (counts.get(id) ?? 0) + 1);
+      return { title: `${CRITTERS[critterId].name}’s starting deck`,
+        subtitle: [...counts].map(([id, count]) => `${count} × ${CARDS[id].name}`).join('\n'),
+        options: [choice('title:challenge', 'Back to challenge')] };
+    }
+    const existing = readStorage(localStorage, dailyKey, null);
+    const today = existing?.daily === date;
+    const label = !today ? 'Start challenge' : ['victory', 'defeat'].includes(existing.phase) ? 'View today’s result' : 'Resume challenge';
+    return { title: 'Daily Challenge', subtitle: `${CRITTERS[critterId].name} starts with ${hp} HP and a fixed deck. Win ${DAILY_LEVELS} fights in a row. You can draft after fights, with no camp or merchant visits. Everyone faces the same rivals for the UTC day. There’s no final boss.`,
+      options: [choice('daily', label), choice('title:challenge-deck', 'Starting deck'), choice('daily-board', 'Leaderboard'), choice('title:play', 'Back')] };
+  }
+  return pages[titlePage] ?? pages.title;
+}
+
+function writeCheckpoint(checkpoint) {
+  return writeStorage(localStorage, saveKey, checkpoint) && writeStorage(localStorage, godotSoloSaveKey, null);
+}
+
+function confirmSaveReplacement(state) {
+  const { saved } = savedRunStatus(localStorage);
+  const legacy = godotSoloSaveStatus(localStorage).saved;
+  const other = [saved, legacy].find((entry) => entry && entry.state.runId !== state.runId);
+  return !other || confirm(`Replace the saved game for ${savedRunLabel(other.state)} with ${savedRunLabel(state)}?`);
+}
+
+function showNativeAction(action) {
+  const control = document.createElement('button');
+  control.hidden = true;
+  control.dataset.do = action;
+  game.append(control);
+  control.click();
+  control.remove();
+}
+
 function lobby() {
   const room = ui.room;
   if (!room && ui.inviteActive) {
@@ -665,33 +731,14 @@ function lobby() {
     <h1>Opponent found</h1><p>Your opponent is playing a bot. They can accept now or finish their duel first.</p>
     ${button('Leave queue', 'leave-bot-wait', { disabled: ui.pending })}
   </section>`;
-  const { saved, corrupt } = !room ? savedRunStatus(localStorage) : {};
-  const autosave = godotMode && !room ? godotSoloSaveStatus(localStorage) : {};
+  const { saved } = !room ? savedRunStatus(localStorage) : {};
   const showingSetup = ui.showSetup || room;
-  const modes = `<div class="mode-picker" aria-label="Play mode">
-    ${[['Single player', 'solo'], ['Share a screen', 'local'], ['Play with a room code', 'online']].map(([label, mode]) => {
-      const selected = Boolean(showingSetup && ui.mode === mode);
-      return button(label, mode, { style: selected ? 'primary' : 'secondary', data: showingSetup ? `aria-pressed="${selected}"` : '' });
-    }).join('')}
-    ${!room ? button('Find a public match', 'public-match', { disabled: ui.pending }) : ''}
-    ${!room && godotMode ? button('1v1 a friend', 'create-duel', { disabled: ui.pending }) : ''}
-    ${!room && godotMode ? button('Find a 1v1 opponent', 'public-duel', { disabled: ui.pending }) : ''}
-    ${!room && godotMode ? button('Daily challenge', 'daily') : ''}
-    ${!room && godotMode ? button('Daily leaderboard', 'daily-board') : ''}
-  </div>`;
-  if (!showingSetup) return titleScreen({
-    savedGame: [
-      saved ? `<div class="save-controls">${button(`Continue saved game · ${escape(savedRunLabel(saved.state))}`, 'continue', { style: 'primary' })}${button('Discard manual save', 'discard-manual-save', { style: 'ghost' })}</div>` :
-        corrupt ? `<div class="save-panel"><p>This saved game could not be loaded.</p>${button('Clear saved game', 'clear-save')}</div>` : '',
-      autosave.saved ? button(`Continue Godot autosave · ${escape(savedRunLabel(autosave.saved.state))}`, 'continue-autosave', { style: saved ? 'secondary' : 'primary' }) :
-        autosave.corrupt ? `<div class="save-panel"><p>This Godot autosave could not be loaded.</p>${button('Clear Godot autosave', 'clear-autosave')}</div>` : '',
-    ].join(''),
-    modes: modes + `<div class="turn-actions title-quick-links">
-      ${button('Combat practice', 'combat-lesson')}
-      ${button('What’s new', 'whats-new')}
-      ${button('Friends', 'friends')}
-    </div>`,
-  }) + soloGoalsPanel();
+  if (!showingSetup) {
+    const menu = titleMenu();
+    return titleScreen({ savedGame: '', modes: `<h2>${escape(menu.title)}</h2>
+      ${menu.subtitle ? `<p>${escape(menu.subtitle)}</p>` : ''}
+      <div class="mode-picker">${menu.options.map(({ id, label }) => button(escape(label), id)).join('')}</div>` }) + soloGoalsPanel();
+  }
   const picks = room ? room.picks : ui.picks;
   const seat = room?.seat ?? ui.pickSeat;
   const companions = room?.companions ?? ui.companions;
@@ -708,7 +755,7 @@ function lobby() {
   return `
     <div class="lobby-panel setup-screen">
       <h1>${ui.mode === 'online' && !room ? 'Multiplayer' : 'Choose your character'}</h1>
-      ${modes}
+      ${!room ? button('Back to main menu', 'home') : ''}
       ${saved && ui.mode !== 'online' ? `<div class="turn-actions">${button(`Continue saved game · ${escape(savedRunLabel(saved.state))}`, 'continue')}</div>` : ''}
       ${ui.mode === 'solo' ? soloGoalsPanel() : ''}
       ${ui.mode === 'online' && !room ? `
@@ -911,8 +958,9 @@ function merchantShop(state) {
         <div><h2>${escape(merchant.keeper)} <small>Shopkeeper</small></h2><p>“Welcome, travelers. Take a look before you head back into the woods.”</p></div>
       </div>
       <p class="muted">Spend from the shared wallet. Drop a card on its Buy button or click the button to add it to that familiar’s deck.</p>
+      ${button(showShopUpgrades ? 'Show base cards' : 'Preview upgraded cards', 'shop-upgrades', { data: `aria-pressed="${showShopUpgrades}"` })}
       <div class="shop-stock">${merchant.stock.map(({ id, price }) => {
-        const card = CARDS[id];
+        const card = (showShopUpgrades && CARDS[id + '+']) || CARDS[id];
         const sold = state.soldCards.includes(id);
         const options = { solo: state.players.length === 1 };
         return `<article class="shop-item">
@@ -1263,6 +1311,10 @@ function renderDailyBoard(board) {
     ? board.entries.map(({ name, levels, date }) => `<li>${escape(name)} · ${levels} levels cleared${date ? ` · ${escape(date)}` : ''}</li>`).join('')
     : `<li>${showingAllTime ? 'No all-time scores yet.' : 'No scores posted today.'}</li>`;
   const run = readStorage(localStorage, dailyKey, null);
+  const savedName = readStorage(localStorage, dailyBoardKey, {}).name;
+  dailyBoardScore.elements.name.value = savedName ?? '';
+  const postButton = dailyBoardScore.querySelector('button[type="submit"]');
+  postButton.textContent = savedName ? `Post as ${savedName}` : 'Post today’s result';
   dailyBoardScore.hidden = run?.daily !== board.day || !Array.isArray(run.dailyActions) ||
     !['victory', 'defeat'].includes(run.phase);
 }
@@ -1286,6 +1338,10 @@ async function loadDailyBoard(score) {
 dailyBoardButton.addEventListener('click', () => { showingAllTime = false; loadDailyBoard(); });
 allTimeBoardButton.addEventListener('click', () => { showingAllTime = true; loadDailyBoard(); });
 
+dailyBoardScore.elements.name.addEventListener('input', () => {
+  const name = dailyBoardScore.elements.name.value.trim();
+  dailyBoardScore.querySelector('button[type="submit"]').textContent = name ? `Post as ${name}` : 'Post today’s result';
+});
 dailyBoardScore.addEventListener('submit', (event) => {
   event.preventDefault();
   const run = readStorage(localStorage, dailyKey, null);
@@ -1482,7 +1538,9 @@ function godotSceneSeat(state) {
 
 function godotRunModel(state, seat = godotSceneSeat(state)) {
   return buildRunUI(state, {
-    sharedScreen: !ui.room && state.players.length === 2,
+    sharedScreen: !ui.room && state.players.length === 2, showShopUpgrades, showActMap,
+    dailyBest: state.daily && !state.dailyPractice
+      ? updateDailyBest(readStorage(localStorage, dailyBestKey, null), state)?.levels : undefined,
     seat, pending: ui.pending, status: ui.error || (ui.notice === 'Saved game loaded.' ? '' : ui.notice),
     recruitment: { owned: collection, progress: recruitProgress },
     recruits: state.phase === 'reward' ? availableRecruits(state, seat) : [],
@@ -1522,6 +1580,14 @@ function updateGodotBattle(state, primary) {
       onFailure: failGodotLoad,
     });
     godotFrame.src = '/godot-preview/';
+  }
+  if (!state) {
+    const { title, subtitle, options } = titleMenu();
+    godotDelivery?.(JSON.stringify({ active: false, run_ui: {
+      screen: 'title', key: titlePage, title, subtitle, status: ui.error || ui.notice, pending: ui.pending,
+      groups: [{ options }],
+    } }));
+    return;
   }
   const seat = godotSceneSeat(state);
   const runKey = [state.runId, state.encounter, state.phase].join(':');
@@ -1575,6 +1641,17 @@ function godotUiAction(state, action, payload) {
   ui.error = '';
   ui.notice = '';
   startMusic(state);
+  if (state.daily && ['victory', 'defeat'].includes(state.phase)) return showNativeAction(action);
+  if (action === 'act-map') {
+    showActMap = !showActMap;
+    render();
+    return;
+  }
+  if (action === 'shop-upgrades') {
+    showShopUpgrades = !showShopUpgrades;
+    render();
+    return;
+  }
   if (action === 'shop-talk') {
     shopTalkReply.textContent = 'Good to see you. What’s on your mind?';
     shopTalk.showModal();
@@ -1639,7 +1716,11 @@ if (godotMode) window.crittercardsGodot = {
   },
   input(kind, index, target, cardId) {
     const state = ui.room ? ui.room.state : ui.run;
-    if (godotFrame.hidden || !state) return;
+    if (godotFrame.hidden) return;
+    if (!state) {
+      if (kind === 'ui_action' && !ui.pending && titleMenu().options.some(({ id }) => id === index)) showNativeAction(index);
+      return;
+    }
     if (kind === 'ui_action') return godotUiAction(state, index, target);
     if (state.phase !== 'combat') return;
     const player = combatSeat(state, ui.room);
@@ -1720,8 +1801,10 @@ function render() {
   const state = ui.room ? ui.room.state : ui.run;
   if (shopTalk.open && state?.phase !== 'shop') shopTalk.close();
   const godotBattle = godotMode && state?.phase === 'combat';
-  const godotCampaign = godotMode && state && !state.daily && !state.duel && nativeCampaignPhases.has(state.phase);
-  const canUseGodot = godotBattle || godotCampaign;
+  const godotCampaign = godotMode && state && !state.duel &&
+    (nativeCampaignPhases.has(state.phase) || (state.daily && ['victory', 'defeat'].includes(state.phase)));
+  const godotTitle = godotMode && !state && !ui.room && !ui.showSetup && !ui.reconnect && !ui.inviteActive;
+  const canUseGodot = godotBattle || godotCampaign || godotTitle;
   const primaryGodot = canUseGodot && !useBrowserCombatControls() && !godotLoadFailed;
   const canSaveAndChoose = canSaveBattleAndChoose(state);
   browserSaveAndChoose.hidden = primaryGodot || !canSaveAndChoose;
@@ -1749,17 +1832,20 @@ function render() {
     : lobby();
   const saveControl = state && !state.daily && (!state.duel || state.practiceBot) && !['victory', 'defeat', 'duelResult'].includes(state.phase)
     ? `<div class="save-controls">${button('Save game', 'save', { disabled: ui.pending })}<span class="muted">Saved in this browser${ui.room ? ' · resumes on one screen' : ''}</span></div>` : '';
-  const browserControls = canUseGodot ? button(primaryGodot ? 'Use browser game controls' : 'Use Godot game controls', 'toggle-godot-controls', { style: 'ghost' }) : '';
+  const browserControls = canUseGodot && !primaryGodot && !godotLoadFailed ? button('Return to Godot', 'toggle-godot-controls', { style: 'ghost' }) : '';
   const retryGodot = canUseGodot && godotLoadFailed ? button('Retry Godot', 'retry-godot') : '';
   const discardSave = state && savedRunStatus(localStorage).saved ? button('Discard manual save', 'discard-manual-save', { style: 'ghost', disabled: ui.pending }) : '';
-  const nextToolsMarkup = saveControl + discardSave + (state ? recoveryControls(ui.room) : '') + browserControls + retryGodot;
+  const inspectDeck = state?.phase === 'combat' ? button('View full deck', 'view-battle-deck', {
+    data: `data-id="deck" data-seat="${combatSeat(state, ui.room)}"`,
+  }) : '';
+  const nextToolsMarkup = inspectDeck + saveControl + discardSave + (state ? recoveryControls(ui.room) : '') + browserControls + retryGodot;
   if (nextToolsMarkup !== runToolsMarkup) {
     runTools.innerHTML = nextToolsMarkup;
     runToolsMarkup = nextToolsMarkup;
   }
   for (const child of [...game.children]) if (child !== godotFrame) child.remove();
   game.toggleAttribute('data-godot-combat', Boolean(primaryGodot && godotBattle));
-  game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && godotCampaign));
+  game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && (godotCampaign || godotTitle)));
   const duelTools = botQueueStatus(ui.room) + (state?.duel ? duelStatus(state) : '');
   const loading = primaryGodot && !godotDelivery
     ? `<p class="status-line" role="status">${godotLoadSlow ? 'Godot is still loading…' : 'Loading Godot…'}</p>`
@@ -1826,7 +1912,7 @@ function acceptState(state, previous) {
   if (state?.phase === 'shop' && (previous?.phase !== 'shop' || previous.encounter !== state.encounter)) godotShopSeat = 0;
   const acquisitions = potionAcquisitions(state, previous);
   if (acquisitions.length) {
-    potionAlert.textContent = acquisitions.join(' ');
+    potionAlert.textContent = acquisitions.join(' ') + ' Use potions above your hand in combat.';
     clearTimeout(potionAlertTimer);
     potionAlertTimer = setTimeout(() => { potionAlert.textContent = ''; }, 6500);
   }
@@ -1834,10 +1920,6 @@ function acceptState(state, previous) {
   if (state?.phase === 'combat' && !ui.room &&
       (previous?.phase !== 'combat' || state.runId !== previous.runId || state.encounter !== previous.encounter)) {
     battleOpening = structuredClone(state);
-  }
-  if (godotAutosave && state === ui.run && state?.players.length === 1 && state !== previous &&
-      !writeStorage(localStorage, godotSoloSaveKey, ['victory', 'defeat'].includes(state.phase) ? null : state)) {
-    ui.error = 'Could not autosave this run in this browser.';
   }
   if (state?.encounter !== previous?.encounter || state?.phase !== previous?.phase) {
     ui.perks = [null, null];
@@ -1849,6 +1931,16 @@ function acceptState(state, previous) {
     ui.scrollToTop = true;
   }
   if (state?.encounter !== previous?.encounter) ui.newCards = [];
+  if (state?.phase !== 'shop') showShopUpgrades = false;
+  if (state?.phase !== 'route') showActMap = false;
+  if (godotAutosave && state === ui.run && state?.players.length === 1 && state !== previous) {
+    const finished = ['victory', 'defeat', 'duelResult'].includes(state.phase);
+    const currentSave = savedRunStatus(localStorage).saved;
+    if ((!currentSave || currentSave.state.runId === state.runId) &&
+        !writeCheckpoint(finished ? null : savedCheckpoint(state))) {
+      ui.error = 'Could not autosave this run in this browser.';
+    }
+  }
   if (state?.duel) return;
   if (state?.dailyPractice) return;
   if (state?.daily) {
@@ -1988,7 +2080,7 @@ function canSaveBattleAndChoose(state) {
 
 function savedCheckpoint(state) {
   return {
-    version: 1, state, origin: ui.room?.code ?? ui.savedRunOrigin ?? 'local',
+    version: 1, state, ...(godotAutosave ? { autosave: true } : {}), origin: ui.room?.code ?? ui.savedRunOrigin ?? 'local',
     perks: ui.perks, hardPerks: ui.hardPerks, bossPerks: ui.bossPerks, drafts: ui.drafts,
     recruitSelections: ui.recruitSelections, recruitSeat: ui.room?.seat ?? ui.savedRecruitSeat,
   };
@@ -2349,6 +2441,7 @@ function home(mode = 'local', showSetup = mode === 'online', rematch, notice = '
   }
   ui.stopWatching?.();
   godotAutosave = false;
+  titlePage = 'title';
   writeStorage(sessionStorage, roomKey, null);
   Object.assign(ui, { room: null, reconnect: null, run: null, mode, showSetup, inviteActive: false, recruits: [], newCards: [], notice, error: '', savedRunOrigin: null, savedRecruitSeat: null });
   const url = new URL(location.href);
@@ -2427,6 +2520,11 @@ document.addEventListener('click', async (event) => {
   const control = event.target.closest('[data-do]');
   if (!control || control.disabled) return;
   const { do: action, id } = control.dataset;
+  if (action.startsWith('title:')) {
+    titlePage = action.slice(6);
+    render();
+    return;
+  }
   const seat = Number(control.dataset.seat);
   const index = Number(control.dataset.index);
   const state = ui.room ? ui.room.state : ui.run;
@@ -2463,6 +2561,7 @@ document.addEventListener('click', async (event) => {
     shopTalkReply.textContent = shopTopics[id];
     return;
   }
+  if (action === 'title-settings') { showGodotMenu(); return; }
   if (action === 'rules') { tutorial.open(); return; }
   if (action === 'combat-lesson') {
     document.querySelector('#rules[open]')?.close();
@@ -2574,11 +2673,9 @@ document.addEventListener('click', async (event) => {
       render();
       return;
     }
-    const previousSave = savedRunStatus(localStorage).saved;
-    if (previousSave && previousSave.state.runId !== state.runId &&
-        !confirm(`Replace the saved game for ${savedRunLabel(previousSave.state)} with ${savedRunLabel(state)}?`)) return;
+    if (!confirmSaveReplacement(state)) return;
     try {
-      localStorage.setItem(saveKey, JSON.stringify(checkpoint));
+      if (!writeCheckpoint(checkpoint)) throw new Error('Could not save');
       if (choosing) {
         home(state.players.length === 1 || state.practiceBot ? 'solo' : 'local', true, undefined, 'Battle saved.');
         game.querySelector('.setup-screen [data-do="continue"]')?.focus({ preventScroll: true });
@@ -2612,21 +2709,28 @@ document.addEventListener('click', async (event) => {
       render();
       return;
     }
+    const legacy = godotSoloSaveStatus(localStorage).saved;
+    const canonical = savedRunStatus(localStorage).saved;
+    if (legacy && canonical && !confirm(`Keep ${savedRunLabel(saved.state)} as your only saved game?`)) return;
+    const migrated = migrateCampaignRun(saved.state);
+    const converted = migrated !== saved.state && validateSavedRun({ ...saved, state: migrated });
+    const loaded = converted ? migrated : saved.state;
+    if ((legacy || converted) && !writeCheckpoint({ ...saved, state: loaded, ...(autosave ? { autosave: true } : {}) })) {
+      ui.error = 'Could not update the save in this browser.';
+      render();
+      return;
+    }
     ui.stopWatching?.();
     writeStorage(sessionStorage, roomKey, null);
     ui.room = null;
-    const migrated = migrateCampaignRun(saved.state);
-    const converted = migrated !== saved.state && validateSavedRun({ ...saved, state: migrated });
-    ui.run = converted ? migrated : saved.state;
-    godotAutosave = autosave;
+    ui.run = loaded;
+    godotAutosave = false;
     ui.mode = saved.state.players.length === 1 ? 'solo' : 'local';
     ui.savedRunOrigin = typeof saved.origin === 'string' ? saved.origin : 'local';
     ui.savedRecruitSeat = saved.recruitSeat ?? null;
     acceptState(ui.run, null);
     Object.assign(ui, savedRewardChoices(saved));
-    if (converted && !autosave && !writeStorage(localStorage, saveKey, { ...saved, state: migrated })) {
-      ui.error = 'Could not write the updated save. Your original save is still available.';
-    }
+    godotAutosave = autosave || saved.autosave === true;
     ui.scrollToTop = true;
     ui.notice = converted ? 'Saved game moved to the 30-level campaign.' : 'Saved game loaded.';
     startMusic(ui.run);
@@ -2755,9 +2859,22 @@ document.addEventListener('click', async (event) => {
     if (ui.room) return dispatch({ type: 'start' });
     ui.savedRunOrigin = null;
     ui.savedRecruitSeat = null;
-    godotAutosave = godotMode && ui.mode === 'solo';
-    ui.run = createRun(ui.mode === 'solo' ? ui.picks.slice(0, 1) : ui.picks, Date.now(), undefined, ui.mode === 'solo' ? ui.companions.slice(0, 1) : ui.companions, { shortCampaign: true });
+    const nextRun = createRun(ui.mode === 'solo' ? ui.picks.slice(0, 1) : ui.picks, Date.now(), undefined, ui.mode === 'solo' ? ui.companions.slice(0, 1) : ui.companions, { shortCampaign: true });
+    const wantsAutosave = godotMode && ui.mode === 'solo';
+    if (wantsAutosave && !confirmSaveReplacement(nextRun)) return;
+    if (wantsAutosave && !writeCheckpoint({ version: 1, state: nextRun, autosave: true, origin: 'local' })) {
+      ui.error = 'Could not create the autosave.';
+      render();
+      return;
+    }
+    godotAutosave = wantsAutosave;
+    ui.run = nextRun;
     acceptState(ui.run, null);
+  }
+  if (action === 'shop-upgrades') {
+    showShopUpgrades = !showShopUpgrades;
+    render();
+    return;
   }
   if (action === 'route') return dispatch({ type: 'route', player: 0, routeId: id });
   if (action === 'buy') return dispatch({ type: 'buy', player: seat, cardId: id });

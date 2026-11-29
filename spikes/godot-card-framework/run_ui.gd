@@ -132,7 +132,8 @@ func _render_hud(model: Dictionary) -> void:
 		var vitals := _button(name_and_level, "status-" + str(row.get_child_count()))
 		var hp := int(player.get("hp", 0))
 		var max_hp := maxi(int(player.get("max_hp", 1)), 1)
-		vitals.text += "\n%d / %d HP" % [hp, max_hp]
+		if _model.get("screen") != "combat":
+			vitals.text += "\n%d / %d HP" % [hp, max_hp]
 		vitals.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var statuses: Array = player.get("statuses", [])
 		var short: PackedStringArray = []
@@ -143,7 +144,7 @@ func _render_hud(model: Dictionary) -> void:
 		if not short.is_empty():
 			vitals.text += "  ·  " + ", ".join(short.slice(0, 2))
 		vitals.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		vitals.tooltip_text = "\n\n".join(details)
+		vitals.tooltip_text = "%d / %d HP" % [hp, max_hp] + ("\n" + "\n\n".join(details) if not details.is_empty() else "")
 		vitals.pressed.connect(_show_status.bind(str(player.get("name", "Player")), hp, max_hp, statuses))
 		row.add_child(vitals)
 	if model.has("gold"):
@@ -305,7 +306,9 @@ func _show_card_choice(option: Dictionary, details: Label) -> void:
 	var card: Dictionary = option.get("card", {})
 	details.visible = not card.is_empty()
 	if details.visible:
-		details.text = "%s · %s energy\n%s" % [card.get("name", option.label), card.get("cost", ""), card.get("text", "")]
+		var cost := str(card.get("cost", ""))
+		var energy := "All remaining energy" if cost == "X" else "%s energy" % cost
+		details.text = "%s · %s\n%s" % [card.get("name", option.label), energy, card.get("detail", card.get("text", ""))]
 
 
 func _mark_card(chosen: bool, card: BaseButton) -> void:

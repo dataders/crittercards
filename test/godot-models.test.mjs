@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CARDS, createRun, applyAction, jumpDevBattle, previewMoveDamage } from '../game.mjs';
+import { CARDS, createDailyRun, createRun, applyAction, jumpDevBattle, previewMoveDamage } from '../game.mjs';
 import { buildCombatUI, buildRunUI, damageForecast } from '../godot-models.mjs';
 
 function run(ids = ['fox']) {
@@ -17,7 +17,8 @@ test('native route choices label alternatives, preserve regular-win progress, an
   const hostChoices = host.groups.flatMap(({ options }) => options);
   const guestChoices = guest.groups.flatMap(({ options }) => options);
   assert.ok(hostChoices.length >= 2 && hostChoices.every((option) => !option.disabled));
-  assert.ok(guestChoices.every((option) => option.disabled));
+  assert.ok(guestChoices.filter(({ id }) => id !== 'act-map').every((option) => option.disabled));
+  assert.ok(guestChoices.some(({ id, disabled }) => id === 'act-map' && !disabled));
   assert.equal(buildRunUI(state, { status: 'Checking connection' }).key, host.key);
 });
 
@@ -148,4 +149,38 @@ test('a selected Floodgate attack separates the hit, immediate Surge, and recoil
     assert.equal(after.players[0].hp, hpAfter);
     assert.equal(buildCombatUI(first, { selection: cardIndex }).rivals[target].forecast, expected);
   }
+});
+
+test('Daily Challenge uses native route, map, reward, and results models', () => {
+  const daily = createDailyRun('2026-11-29');
+  const start = buildRunUI(daily);
+  assert.match(start.title, /Fight 1 of 5/);
+  assert.deepEqual(start.groups[0].options.map(({ id }) => id), ['route:steady']);
+  const map = buildRunUI(daily, { showActMap: true });
+  assert.match(map.subtitle, /Fight 1 · Current/);
+  assert.match(map.subtitle, /Fight 5 · Ahead/);
+  assert.doesNotMatch(map.subtitle, /Fight 6/);
+  const reward = jumpDevBattle(daily, 5, 1, { scene: 'reward' });
+  const cards = buildRunUI(reward).fields.find(({ id }) => id === 'cardId').options.filter(({ card }) => card);
+  assert.ok(cards.length > 0);
+  for (const option of cards) {
+    assert.equal(option.id, option.card.id);
+    assert.equal(option.card.name, CARDS[option.id].name);
+    assert.ok(option.card.detail);
+  }
+  const result = buildRunUI(applyAction(reward, { type: 'draft', player: 0 }));
+  assert.match(result.subtitle, /5\/5 fights won/);
+  assert.ok(result.groups[0].options.some(({ id }) => id === 'daily-board'));
+});
+
+test('a lethal forecast with resistance and Vulnerable leaves the target available', () => {
+  const battle = applyAction(run(), { player: 0, type: 'route', routeId: 'steady' });
+  battle.players[0].hand = ['strike'];
+  const rival = battle.enemies[0];
+  Object.assign(rival, { hp: 1, block: 1, vulnerable: 1 });
+  const model = buildCombatUI(battle, { selection: 0 });
+  assert.match(model.rivals[0].forecast, /1 HP loss/);
+  assert.equal(model.rivals[0].hp, 1);
+  const hit = applyAction(battle, { type: 'play', player: 0, cardIndex: 0, target: 0 });
+  assert.equal(hit.enemies[0].hp, 0);
 });
