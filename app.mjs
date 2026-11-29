@@ -3,7 +3,7 @@ import { createTutorial } from './tutorial.mjs';
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, CARD_UNLOCKS, BASE_CARDS, startingLibraryFor,
   ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter, migrateCampaignRun,
-  ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth, previewMoveDamage,
+  ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth,
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
@@ -2344,7 +2344,7 @@ const { clearAttackDrag, setAimedMove, selectTarget, isDragging, aimedControl } 
   if (!player || control.closest('.combat-screen')?.dataset.turn !== combatTurn(state, action.player) ||
       (action.type === 'play' && player.hand[action.cardIndex] !== control.dataset.id) ||
       (action.type === 'companionStrike' && player.companionUsed)) return null;
-  return previewMoveDamage(state, action);
+  return damageForecast(state, action.player, action, target);
 });
 
 function renderBattleCards(state) {

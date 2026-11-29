@@ -34,6 +34,7 @@ var companion_sprite: TextureRect
 var preview_face := CardFace.new()
 var preview_source: Control
 var potion_row := HBoxContainer.new()
+var forecast_panel := StyleBoxFlat.new()
 var player_vitals := UnitVitals.new()
 var last_rivals: Array = []
 var last_potions: Array = []
@@ -111,6 +112,12 @@ func _mount_battle() -> void:
 	rivals.add_theme_constant_override("separation", 8)
 	potion_row.add_theme_constant_override("separation", 5)
 	potion_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	forecast_panel.bg_color = Color("#172735")
+	forecast_panel.set_corner_radius_all(5)
+	forecast_panel.content_margin_left = 5
+	forecast_panel.content_margin_right = 5
+	forecast_panel.content_margin_top = 3
+	forecast_panel.content_margin_bottom = 3
 	add_child(rivals)
 	add_child(potion_row)
 	add_child(touch_cards)
@@ -181,6 +188,9 @@ func _layout_touch() -> void:
 	_place(player_vitals, Vector2(center, 134), Vector2(minf(width - 190, 260), 22))
 	_place(labels.incoming, Vector2(size.x - 108, 139), Vector2(188, 22))
 	_place(rivals, Vector2(center, 179), Vector2(width, 149))
+	for target: Button in rivals.get_children():
+		var forecast: Label = target.get_meta("forecast_label")
+		_set_forecast(forecast, forecast.get_meta("forecast_source"))
 	_place(potion_row, Vector2(center, hand_top - 58), Vector2(width, 52))
 	_place(labels.energy, Vector2(center - 95, hand_top - potion_space - 29), Vector2(28, 28))
 	_place(labels.status, Vector2(center + 16, hand_top - potion_space - 29), Vector2(202, 28))
@@ -667,9 +677,10 @@ func _add_rival(rival: Dictionary) -> Button:
 	var status := _rival_label(_status_text(statuses), 12, Color("#c8e6ad"))
 	status.name = "Statuses"
 	column.add_child(status)
-	var forecast := _rival_label(str(rival.get("forecast", "")), 13, Color("#ffdda0"))
+	var forecast := _rival_label("", 13, Color("#ffdda0"))
 	forecast.name = "DamageForecast"
-	forecast.set_meta("selected_forecast", forecast.text)
+	forecast.set_meta("selected_forecast", str(rival.get("forecast", "")))
+	_set_forecast(forecast, forecast.get_meta("selected_forecast"))
 	column.add_child(forecast)
 	target.set_meta("forecast_label", forecast)
 	var intent_detail := str(rival.get("intentDetail", rival.intent))
@@ -678,6 +689,20 @@ func _add_rival(rival: Dictionary) -> Button:
 	target.tooltip_text = target.tooltip_text.strip_edges()
 	target.accessibility_name = target.tooltip_text.replace("\n", ". ")
 	return target
+
+
+func _set_forecast(label: Label, copy: String) -> void:
+	label.set_meta("forecast_source", copy)
+	label.visible = not copy.is_empty()
+	# A tall phone has room below each rival for a readable breakdown.
+	var expand_surge := compact_layout and size.y >= 900.0 and "Surge:" in copy
+	label.add_theme_font_size_override("font_size", 18 if expand_surge else 13)
+	if expand_surge:
+		label.add_theme_stylebox_override("normal", forecast_panel)
+		label.text = copy.replace(" · Surge:", "\nSurge:").replace(" · Recoil:", "\nRecoil:")
+	else:
+		label.remove_theme_stylebox_override("normal")
+		label.text = copy
 
 
 func _select_rival(button: Button, title: String, index: int) -> void:
@@ -933,6 +958,7 @@ func _show_drag_targets(info: Dictionary) -> void:
 		var forecast: Label = target.get_meta("forecast_label")
 		var can_drop := dragging and _targeted(info) and not target.disabled
 		_set_target_glow(target, can_drop or (not dragging and is_targeting and not target.disabled))
-		forecast.text = "" if dragging else forecast.get_meta("selected_forecast")
+		var copy := "" if dragging else str(forecast.get_meta("selected_forecast"))
 		if bridge != null and can_drop:
-			forecast.text = str(bridge.dragForecast(int(info.index), index, str(info.id)))
+			copy = str(bridge.dragForecast(int(info.index), index, str(info.id)))
+		_set_forecast(forecast, copy)

@@ -84,7 +84,7 @@ Priority P1. [Issue #10](https://github.com/dataders/crittercards/issues/10). Ow
 **Done when**
 
 - [ ] On the same draw and starting HP, replay full Block, a legal two-hit cancellation, and rushing that takes the surge and triggers recoil. Verify the indicated target, countdown, HP, and reward path after recoil can finish a fight.
-- [ ] Across every Floodgate level and at least two seeds, run matched solo-starter, co-op-starter, and upgraded profiles. Report rounds, player turns, HP after the next fight, and any losses. Label constructed low-HP starts.
+- [ ] At Act II levels 5 and 9 in the 30-level campaign and on at least two seeds, run matched solo-starter, co-op-starter, and upgraded profiles. Report rounds, player turns, HP after the next fight, and any losses. Label constructed low-HP starts.
 - [ ] In the normal-health sample, both opening styles are viable. Rushing has a tempo win in both starter modes, and blocking has an HP-preservation win in both. Reproduce a case where the survivor can use the full-block counter in co-op.
 - [ ] Verify the current five-card solo and co-op fixtures on the same revision. Include one browser check of the recoil and Block cues. Publish under CC-05.
 
@@ -194,7 +194,7 @@ Estimated **75–95 minutes** of local work, with independent fallbacks. Start w
 | --- | ---: | --- |
 | 1 | 10–15 min | Pin committed and working-tree revisions, run `node --test` against both, and record any divergence by seed and action. Mark which chat owns each dirty path. |
 | 2 | 20–25 min | With the rooms owner or a read-only reviewer, reproduce host restart, guest refresh before restore, and stale/repeated actions on isolated loopback. Record the first wrong state or status and map it to CC-01 or CC-02. If the owner is changing the code, pin a separate snapshot and characterize the contract. |
-| 3 | 20–25 min | Run matched Floodgate trials at levels 5/9/13/17 of Act II using four normal-health seeds per profile, covering solo starter, co-op starter, and upgraded decks. Record turns and HP through the next fight. Use a constructed low-HP edge to separate real risk from normal pacing. |
+| 3 | 20–25 min | Run matched Floodgate trials at Act II levels 5 and 9 in the 30-level campaign using four normal-health seeds per profile, covering solo starter, co-op starter, and upgraded decks. Record turns and HP through the next fight. Use a constructed low-HP edge to separate real risk from normal pacing. |
 | 4 | 15–20 min | Check keyboard and narrow touch targeting plus route/combat/camp/shop/reward save and resume. If browser automation is unavailable, substitute an in-process room and saved-state matrix and retain the browser checks as open. |
 | 5 | 10 min | Update ticket evidence, identify the next single-writer slice, and send one handoff with relevant actions completed and any human or hosted verification still due. |
 

@@ -14,16 +14,14 @@ export function createCombatInput(game, playCombatMove, estimateMove) {
       const type = source?.dataset.moveType;
       const index = Number(rival.dataset.index);
       const forecast = type ? estimateMove(source, index) : null;
-      label.hidden = !forecast;
-      if (!forecast) {
+      label.hidden = forecast === null;
+      if (forecast === null) {
         label.textContent = '';
         continue;
       }
-      const { hpLoss, blocked } = forecast[index];
-      const spill = forecast.reduce((sum, result, seat) => sum + (seat === index ? 0 : result.hpLoss), 0);
       const multiplier = matchup(type, rival.dataset.rivalType);
       const matchupLabel = multiplier > 1 ? 'Super effective ×1.5' : multiplier < 1 ? 'Resisted ×0.75' : '';
-      label.textContent = [`${hpLoss} HP damage`, blocked && `${blocked} blocked`, matchupLabel, spill && `+${spill} to other rivals`].filter(Boolean).join(' · ');
+      label.textContent = [forecast || '0 HP damage', matchupLabel].filter(Boolean).join(' · ');
       label.dataset.matchup = multiplier > 1 ? 'strong' : multiplier < 1 ? 'resisted' : 'neutral';
     }
   }

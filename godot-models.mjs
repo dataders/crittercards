@@ -1,6 +1,6 @@
 import {
   canAffordCard, canRemoveRunCard, canSkipFight, canTakeTurn, CARD_REMOVAL_PRICE,
-  freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveDamage, previewRoundDamage, regularWinsUntilLevelUp,
+  freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveOutcome, previewRoundDamage, regularWinsUntilLevelUp,
 } from './game.mjs';
 import {
   ACTS, briarHealer, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
@@ -220,12 +220,26 @@ function rewardChoices(state, seat, recruits, selections) {
 
 export function damageForecast(state, seat, action, index) {
   if (!state.enemies[index]?.hp) return '';
-  const outcome = previewMoveDamage(state, { ...action, player: seat, target: index });
+  const outcome = previewMoveOutcome(state, { ...action, player: seat, target: index });
   if (!outcome) return '';
-  const { hpLoss, blocked } = outcome[index];
-  const extra = outcome.reduce((sum, result) => sum + result.hpLoss, 0) - hpLoss;
-  if (!hpLoss && !blocked && !extra) return '';
-  return `Hit: ${hpLoss} HP loss` + (blocked ? ` · ${blocked} blocked` : '') + (extra ? ` · ${extra} HP to other rivals` : '');
+  const { hits, recoil, surge } = outcome;
+  const { hpLoss, blocked } = hits[index];
+  const extra = hits.reduce((sum, result) => sum + result.hpLoss, 0) - hpLoss;
+  const damage = hpLoss || blocked || extra
+    ? [`Hit: ${hpLoss} HP loss`, blocked && `${blocked} blocked`, extra && `${extra} HP to other rivals`]
+    : [];
+  const retaliation = surge.flatMap((hit, player) => {
+    if (!hit) return [];
+    const fighter = name(state.players[player].critterId);
+    return [hit.hpLoss ? `${fighter} loses ${hit.hpLoss} HP` : `${fighter} blocks ${hit.blocked}`];
+  });
+  const otherRecoil = recoil.reduce((sum, hp) => sum + hp, 0) - recoil[index];
+  const recoilLosses = [recoil[index] && `${recoil[index]} HP here`, otherRecoil && `${otherRecoil} HP to other rivals`].filter(Boolean);
+  return [
+    ...damage,
+    retaliation.length && `Surge: ${retaliation.join(', ')}`,
+    recoilLosses.length && `Recoil: ${recoilLosses.join(', ')}`,
+  ].filter(Boolean).join(' · ');
 }
 
 export function buildCombatUI(state, { seat = 0, pending = false, selection = null, skin = null, compact = false, reducedMotion = false } = {}) {
