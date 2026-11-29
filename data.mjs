@@ -413,7 +413,7 @@ export function describeCard(card, attackBonus = 0, { compact = false, solo = fa
   if (card.poison) sentences.push(`Give the rival ${card.poison} Poison.${compact ? '' : ' ' + COMBAT_TERMS.poison.text}`);
   const selfHeal = (card.heal ?? 0) + (solo ? (card.allyHeal ?? 0) : 0);
   if (card.guardedHeal) sentences.push(`If you already had Block, heal for ${card.guardedHeal}.`);
-  if (selfHeal) sentences.push(`Restore ${selfHeal} HP.`);
+  if (selfHeal) sentences.push(solo ? `Restore ${selfHeal} HP.` : `Restore ${selfHeal} of your HP.`);
   if (!solo && card.allyHeal) sentences.push(`Restore ${card.allyHeal} HP to your ally.`);
   if (card.energy) sentences.push(`Gain ${card.energy} energy this turn.`);
   if (card.nextEnergy) sentences.push(`Gain ${card.nextEnergy} energy next turn.`);
