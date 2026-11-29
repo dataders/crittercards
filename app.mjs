@@ -43,6 +43,9 @@ function useBrowserCombatControls() {
 compactCombat.addEventListener('change', () => render());
 let godotDelivery;
 let godotLoadTimer;
+let godotLoadWatchdog;
+let godotLoadObserver;
+let godotLoadSlow = false;
 let godotLoadFailed = false;
 let godotAim = null;
 let godotTurn;
@@ -1464,6 +1467,52 @@ function godotRunModel(state, seat = godotSceneSeat(state)) {
   });
 }
 
+function clearGodotLoadWatch() {
+  clearTimeout(godotLoadTimer);
+  clearTimeout(godotLoadWatchdog);
+  godotLoadObserver?.disconnect();
+  godotLoadObserver = undefined;
+  godotLoadSlow = false;
+}
+
+function failGodotLoad() {
+  clearGodotLoadWatch();
+  godotLoadFailed = true;
+  render();
+}
+
+function resetGodotLoadWatchdog() {
+  clearTimeout(godotLoadWatchdog);
+  godotLoadWatchdog = setTimeout(failGodotLoad, 60_000);
+}
+
+// The same-origin Godot Web loader updates #status-progress while downloading
+// and writes #status-notice on a terminal startup error.
+godotFrame.addEventListener('load', () => {
+  godotLoadObserver?.disconnect();
+  if (!godotFrame.hasAttribute('src') || godotDelivery || godotLoadFailed) return;
+  const document = godotFrame.contentDocument;
+  const progress = document?.getElementById('status-progress');
+  const notice = document?.getElementById('status-notice');
+  if (!progress && !notice) return;
+  let downloaded = 0;
+  const observeLoader = () => {
+    if (notice?.textContent.trim()) {
+      failGodotLoad();
+      return;
+    }
+    const bytes = Number(progress?.getAttribute('value'));
+    if (bytes > downloaded) {
+      downloaded = bytes;
+      resetGodotLoadWatchdog();
+    }
+  };
+  godotLoadObserver = new MutationObserver(observeLoader);
+  if (progress) godotLoadObserver.observe(progress, { attributeFilter: ['value'] });
+  if (notice) godotLoadObserver.observe(notice, { childList: true });
+  observeLoader();
+});
+
 function updateGodotBattle(state, primary) {
   godotFrame.hidden = !primary;
   if (!primary) {
@@ -1477,9 +1526,10 @@ function updateGodotBattle(state, primary) {
   if (!godotFrame.hasAttribute('src')) {
     godotFrame.src = '/godot-preview/';
     godotLoadTimer = setTimeout(() => {
-      godotLoadFailed = true;
-      render();
-    }, 12000);
+      godotLoadSlow = true;
+      if (!useBrowserCombatControls()) render();
+    }, 12_000);
+    resetGodotLoadWatchdog();
   }
   const seat = godotSceneSeat(state);
   const runKey = [state.runId, state.encounter, state.phase].join(':');
@@ -1573,7 +1623,7 @@ function godotUiAction(state, action, payload) {
 
 if (godotMode) window.crittercardsGodot = {
   attachView(callback) {
-    clearTimeout(godotLoadTimer);
+    clearGodotLoadWatch();
     godotLoadFailed = false;
     godotDelivery = callback;
     render();
@@ -1710,7 +1760,9 @@ function render() {
   game.toggleAttribute('data-godot-combat', Boolean(primaryGodot && godotBattle));
   game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && godotCampaign));
   const duelTools = botQueueStatus(ui.room) + (state?.duel ? duelStatus(state) : '');
-  const loading = primaryGodot && !godotDelivery ? '<p class="status-line" role="status">Loading Godot…</p>' : '';
+  const loading = primaryGodot && !godotDelivery
+    ? `<p class="status-line" role="status">${godotLoadSlow ? 'Godot is still loading…' : 'Loading Godot…'}</p>`
+    : '';
   const fallback = loading || (canUseGodot && !primaryGodot) ? `<div class="godot-fallback">${loading}${godotLoadFailed ? retryGodot : browserControls}</div>` : '';
   const stage = primaryGodot ? (duelTools || fallback ? `<div class="godot-shell-tools">${duelTools}${fallback}</div>` : '') :
     `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${duelTools}${fallback}${scene}</div>`;
@@ -2448,7 +2500,7 @@ document.addEventListener('click', async (event) => {
       godotLoadFailed = false;
       combatControlPreference = false;
       godotDelivery = undefined;
-      clearTimeout(godotLoadTimer);
+      clearGodotLoadWatch();
       godotFrame.removeAttribute('src');
     }
     render();
