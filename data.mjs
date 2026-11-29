@@ -985,6 +985,7 @@ export const MERCHANTS = Object.fromEntries(ACTS.flatMap((_, actIndex) =>
     actIndex * LEVELS_PER_ACT + Number(level),
     {
       name: actIndex === 0 ? merchant.name : actIndex === 1 ? 'The Reed Market' : 'The Briar Peddler',
+      keeper: 'Charlotte',
       stock: merchant.stock.map((item) => ({ ...item, price: Math.max(15, item.price + 2 + 16 * actIndex + 4 * Math.floor(Number(level) / 4)) })),
     },
   ]),

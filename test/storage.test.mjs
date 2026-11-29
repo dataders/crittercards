@@ -3,10 +3,32 @@ import test from 'node:test';
 
 import { applyAction, createRun, MERCHANTS, TRAIL } from '../game.mjs';
 import { SKIP_FIGHT_ROUTE } from '../data.mjs';
-import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
+import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, restoreSaveBackup, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
 
 const saved = (state) => JSON.parse(JSON.stringify({ version: 1, state }));
 const apply = (state, action) => applyAction(state, { player: 0, ...action });
+
+test('portable backups preserve saves and skins and reject invalid imports before writing', () => {
+  const data = {
+    collection: ['fox'], mutations: { variants: ['fox:gold'], equipped: { fox: 'gold' } },
+    progress: null, cards: null, soloProgress: null, dailyBest: { levels: 10, date: '2026-11-28' },
+    favorites: null, save: saved(createRun(['fox'], 42)), autosave: null,
+  };
+  const backup = { format: 'crittercards-save', version: 1, data };
+  assert.deepEqual(parseSaveBackup(JSON.stringify(backup)), data);
+  assert.throws(() => parseSaveBackup(JSON.stringify({ ...backup, data: { ...data, collection: ['unknown'] } })), /invalid/);
+  const records = new Map();
+  const storage = {
+    getItem: (key) => records.get(key) ?? null,
+    setItem: (key, value) => records.set(key, value),
+    removeItem: (key) => records.delete(key),
+  };
+  const keys = Object.fromEntries(Object.keys(data).map((key) => [key, key]));
+  restoreSaveBackup(storage, keys, data);
+  assert.deepEqual(JSON.parse(records.get('mutations')), data.mutations);
+  assert.deepEqual(JSON.parse(records.get('save')), data.save);
+  assert.deepEqual(JSON.parse(records.get('dailyBest')), data.dailyBest);
+});
 
 test('classic checkpoints and Godot autosaves can coexist and are validated separately', () => {
   const classic = saved(apply(createRun(['fox', 'hare'], 19), { type: 'route', routeId: 'steady' }));

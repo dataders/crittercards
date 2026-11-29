@@ -443,6 +443,8 @@ dialog {
 dialog::backdrop { background: #07120cca; }
 .title-quick-links { margin-block-start: .65rem; }
 .invite-panel .button { margin-inline-end: .45rem; }
+.shopkeeper h2 { margin-block-end: .3rem; }
+.shopkeeper small { color: var(--muted); font: 600 .8rem var(--body); }
 .lesson-vitals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
 .lesson-vitals div, .friend-list { padding: .55rem; border: 1px solid var(--line); border-radius: .4rem; }
 .lesson-vitals dt { font-weight: 700; }

@@ -40,6 +40,7 @@
         <button class="button button-ghost" type="button" data-do="rules">How to play</button>
         <button class="button button-ghost" type="button" data-do="combat-lesson">Combat practice</button>
         <button class="button button-ghost" type="button" data-do="friends">Friends</button>
+        <button class="button button-ghost" type="button" data-do="save-backup">Save backup</button>
         <button class="button button-ghost" id="open-dev-box" type="button" data-do="dev-tools" aria-haspopup="dialog" hidden>Dev Box</button>
         </div>
       </details>
@@ -112,6 +113,18 @@
       </details>
       </div>
       <p id="dev-tools-status" role="status"></p>
+    </section>
+  </dialog>
+  <dialog id="save-backup" aria-labelledby="save-backup-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="save-backup-title">Save backup</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <p>Move your collection, skins, saved runs, and personal best to another device.</p>
+      <div class="turn-actions"><button type="button" class="button button-primary" id="save-export">Export backup</button></div>
+      <form class="form-row" id="save-import">
+        <label class="field">Backup file <input name="file" type="file" accept=".json,application/json" required></label>
+        <button class="button button-secondary">Import backup</button>
+      </form>
+      <p id="save-backup-status" role="status"></p>
     </section>
   </dialog>
   <dialog id="friends" aria-labelledby="friends-title">
