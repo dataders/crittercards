@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createDevPractice, jumpDevScene } from '../dev-box.mjs';
 import { applyAction, CRITTERS, createRun, trailPosition } from '../game.mjs';
-import { starterCritterIds } from '../data.mjs';
+import { MERCHANTS, potionPrice, starterCritterIds } from '../data.mjs';
 
 const script = fileURLToPath(new URL('../scripts/dev-box.mjs', import.meta.url));
 const runCli = (...args) => JSON.parse(execFileSync(process.execPath, [script, ...args], { encoding: 'utf8' }));
@@ -45,4 +48,39 @@ test('headless character selection lists the starter roster before a run', () =>
   const { id } = selection.fighters[0];
   const run = runCli(new URLSearchParams({ scene: 'route', fighter: id }).toString());
   assert.equal(run.players[0].critterId, id);
+});
+
+test('starting gold funds card and potion purchases from a direct shop jump', async (t) => {
+  const query = 'scene=merchant&level=4&seed=42';
+  const unfunded = runCli(query);
+  assert.equal(unfunded.phase, 'shop');
+  assert.equal(unfunded.gold, 0);
+
+  const { id: cardId, price } = MERCHANTS[unfunded.encounter].stock[0];
+  const potionId = 'guardBrew';
+  const gold = price + potionPrice(unfunded.encounter, potionId);
+  const directory = await mkdtemp(join(tmpdir(), 'crittercards-shop-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const actions = join(directory, 'actions.json');
+  await writeFile(actions, JSON.stringify([
+    { player: 0, type: 'buy', cardId },
+    { player: 0, type: 'buyPotion', potionId },
+  ]));
+
+  const funded = runCli(`${query}&gold=${gold}`, '--actions', actions);
+  assert.equal(funded.gold, 0);
+  assert.deepEqual(funded.players[0].deck, [...unfunded.players[0].deck, cardId]);
+  assert.deepEqual(funded.players[0].potions, [potionId]);
+
+  const short = spawnSync(process.execPath, [script, `${query}&gold=${gold - 1}`, '--actions', actions], { encoding: 'utf8' });
+  assert.equal(short.status, 1);
+  assert.match(short.stderr, /Action 2: The pack needs more gold/);
+});
+
+test('starting gold rejects negative, fractional, and unsafe integers', () => {
+  for (const gold of ['-1', '1.5', '9007199254740992']) {
+    const result = spawnSync(process.execPath, [script, `scene=merchant&level=4&gold=${gold}`], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Choose a nonnegative integer for gold/);
+  }
 });
