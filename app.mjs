@@ -7,7 +7,7 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, routesForCampaignLevel } from './data.mjs';
+import { starterCritterIds, CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, routesForCampaignLevel } from './data.mjs';
 import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -116,7 +116,6 @@ const areaScenes = [
   { id: 'canopy', image: 'drowned-canopy-battle.webp', alt: 'A flooded willow woodland with lights reflected in the water', description: 'Cross the flooded willows where lanterns glow beneath the mist.' },
   { id: 'court', image: 'thorn-court-battle.webp', alt: 'A ruined forest court surrounded by blackthorn', description: 'Enter a ruined court where blackthorn curls around the stones.' },
 ];
-const starterIds = [...Object.keys(COUSINS), ...Object.keys(CRITTER_UNLOCKS).filter((id) => CRITTER_UNLOCKS[id].kind === 'starter')];
 const { startMusic, syncSoundtrack, toggle: toggleMusic, pause: pauseMusic } = createAudioController(soundtrack, musicToggle, localStorage);
 
 function openShare(roomCode, duel = false) {
@@ -349,7 +348,7 @@ function waitingForPublicMatch(room) {
 }
 
 const savedCollection = readStorage(localStorage, collectionKey, []);
-const collection = new Set([...starterIds, ...(Array.isArray(savedCollection) ? savedCollection : [])]);
+const collection = new Set([...starterCritterIds, ...(Array.isArray(savedCollection) ? savedCollection : [])]);
 const mutationData = readStorage(localStorage, mutationCollectionKey, {});
 const variants = new Set(Array.isArray(mutationData.variants) ? mutationData.variants.filter((key) => parseRecruitKey(key)?.mutation) : []);
 const skinPreferences = new Map(Object.entries(mutationData.equipped ?? {}));
@@ -2053,6 +2052,14 @@ function carryOverDevUnlocks() {
       devStatus.textContent = `${MUTATIONS[mutation].name} ${CRITTERS[id].name} is unlocked and equipped.`;
     } else devStatus.textContent = `${CRITTERS[id].name} is unlocked in Dev Box.`;
     render();
+  });
+  document.querySelector('#dev-character-selection').addEventListener('click', () => {
+    if (!devUnlocked || ui.room || ui.reconnect || ui.run?.daily) return;
+    ui.picks = [null, null];
+    ui.companions = [null, null];
+    ui.pickSeat = 0;
+    devTools.close();
+    home('solo', true);
   });
   const devJump = document.querySelector('#dev-jump');
   function devCampaign() {
