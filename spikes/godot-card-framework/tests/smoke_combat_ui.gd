@@ -110,6 +110,14 @@ func _exercise() -> void:
 		_check(not card.show_front and _face(card).disabled, "Draw pile never exposes a drag source")
 	await _exercise_secret_star(battle)
 	await _exercise_touch(battle)
+	var phone_face := CardFace.new()
+	battle.add_child(phone_face)
+	phone_face.show_card({"id": "cover", "name": "Stand Together", "cost": "1", "text": "Gain 11 Block."})
+	await process_frame
+	var title := phone_face.name_label
+	_check(title.get_line_count() == 2 and title.get_visible_line_count() == 2, "Phone cards display both title lines")
+	_check(title.position.y + title.size.y <= phone_face.illustration.position.y, "Title fits above the card illustration")
+	phone_face.queue_free()
 	battle._apply_model({"active": false, "run_ui": {"screen": "map"}})
 	_check(not battle.hand.visible and not battle.buttons.turn.visible, "Leaving battle hides native input")
 	battle.queue_free()

@@ -87,17 +87,22 @@ func _build_face() -> void:
 	var dimensions := Vector2(94, 126) if compact else Vector2(112, 152)
 	custom_minimum_size = dimensions
 	size = dimensions
+	name_label = _label("Title", Vector2(27, 4), Vector2(dimensions.x - 31, 23), 10 if compact else 11)
+	name_label.max_lines_visible = 2
+	var title_font := name_label.get_theme_font("font")
+	var title_font_size := name_label.get_theme_font_size("font_size")
+	name_label.size.y = ceilf(title_font.get_height(title_font_size)) * name_label.max_lines_visible
 	illustration = TextureRect.new()
 	illustration.name = "Illustration"
 	illustration.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	illustration.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	illustration.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(illustration)
-	illustration.position = Vector2(5, 28)
-	illustration.size = Vector2(dimensions.x - 10, 39 if compact else 51)
+	var art_top := name_label.position.y + name_label.size.y + 1.0
+	var art_bottom := 67.0 if compact else 79.0
+	illustration.position = Vector2(5, art_top)
+	illustration.size = Vector2(dimensions.x - 10, art_bottom - art_top)
 
-	name_label = _label("Title", Vector2(27, 4), Vector2(dimensions.x - 31, 23), 10 if compact else 11)
-	name_label.max_lines_visible = 2
 	cost_label = _label("Cost", Vector2(5, 5), Vector2(19, 19), 13)
 	style_energy_badge(cost_label)
 	type_label = _label("Rarity", Vector2(5, illustration.position.y + illustration.size.y + 2), Vector2(dimensions.x - 10, 13), 9)
