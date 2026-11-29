@@ -441,7 +441,10 @@ function combatModel() {
     energy: player.energy, draw: player.drawPile.length,
     hand: player.hand.map(card), discard: player.discardPile.map(card),
     companion: Boolean(freeMoveAnimal(next, player) && !player.companionUsed && enabled),
-    potions: (player.potions ?? []).map((id) => POTIONS[id].name),
+    potions: (player.potions ?? []).map((id) => ({
+      name: POTIONS[id].name, text: POTIONS[id].description,
+      enabled: enabled && (!POTIONS[id].heal || player.hp < player.maxHp),
+    })),
     rivals: next.enemies.map((enemy, index) => ({
       index, name: rivalName(enemy), animal: enemy.animal, hp: enemy.hp, maxHp: enemy.maxHp, block: enemy.block, skin: enemy.mutation,
       vulnerable: enemy.vulnerable, frail: enemy.frail,

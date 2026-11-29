@@ -39,7 +39,8 @@ var preview_panel := PanelContainer.new()
 var preview_title := Label.new()
 var preview_text := Label.new()
 var preview_close := Button.new()
-var held_card := -1
+var held_index := -1
+var held_potion := false
 var hold_start := Vector2.ZERO
 var hold_cancelled := false
 
@@ -135,7 +136,7 @@ func _set_compact_layout(enabled: bool) -> void:
 	if compact_layout == enabled:
 		return
 	compact_layout = enabled
-	_cancel_card_hold()
+	_cancel_hold()
 	card_preview.hide()
 	touch_cards.visible = enabled
 	for zone in [hand, draw_pile, discard]:
@@ -218,7 +219,7 @@ func _fit_touch_cards() -> void:
 func _setup_card_preview() -> void:
 	inspect_timer.one_shot = true
 	inspect_timer.wait_time = 0.45
-	inspect_timer.timeout.connect(_show_card_preview)
+	inspect_timer.timeout.connect(_show_held_preview)
 	add_child(inspect_timer)
 	card_preview.color = Color(0.02, 0.06, 0.04, 0.82)
 	card_preview.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -257,48 +258,65 @@ func _setup_card_preview() -> void:
 	card_preview.hide()
 
 
-func _show_card_preview() -> void:
-	if held_card < 0 or held_card >= touch_entries.size() or hold_cancelled:
+func _show_held_preview() -> void:
+	if held_index < 0 or hold_cancelled:
 		return
-	var card: Dictionary = touch_entries[held_card]
-	preview_title.text = "%s · %s Energy" % [card.name, card.cost]
-	preview_text.text = card.text
+	if held_potion:
+		var potion: Dictionary = last_potions[held_index]
+		preview_title.text = potion.name
+		preview_text.text = potion.text
+	else:
+		var card: Dictionary = touch_entries[held_index]
+		preview_title.text = "%s · %s Energy" % [card.name, card.cost]
+		preview_text.text = card.text
 	preview_panel.custom_minimum_size.x = minf(560.0, size.x - 48.0)
 	card_preview.show()
 	preview_close.grab_focus()
 
 
-func _cancel_card_hold() -> void:
+func _cancel_hold() -> void:
 	inspect_timer.stop()
-	held_card = -1
+	held_index = -1
+	held_potion = false
 	hold_cancelled = false
+
+
+func _start_hold(index: int, position: Vector2, is_potion: bool) -> void:
+	held_index = index
+	held_potion = is_potion
+	hold_start = position
+	hold_cancelled = false
+	inspect_timer.start()
+	get_viewport().set_input_as_handled()
 
 
 func _input(event: InputEvent) -> void:
 	if not compact_layout or not has_combat:
 		return
-	if event is InputEventMouseMotion and held_card >= 0 and not card_preview.visible:
+	if event is InputEventMouseMotion and held_index >= 0 and not card_preview.visible:
 		if event.position.distance_to(hold_start) > 20.0:
 			hold_cancelled = true
 			inspect_timer.stop()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if not event.pressed and held_card >= 0:
-			var index := held_card
-			var tap := not hold_cancelled and not card_preview.visible and index < touch_entries.size()
-			_cancel_card_hold()
+		if not event.pressed and held_index >= 0:
+			var index := held_index
+			var is_potion := held_potion
+			var entries := last_potions if is_potion else touch_entries
+			var controls := potion_row if is_potion else touch_cards
+			var tap := not hold_cancelled and not card_preview.visible and index < entries.size()
+			_cancel_hold()
 			get_viewport().set_input_as_handled()
-			if tap and touch_cards.get_child(index).get_global_rect().has_point(event.position) and touch_entries[index].enabled:
-				_input_action("card", index)
+			if tap and controls.get_child(index).get_global_rect().has_point(event.position) and entries[index].enabled:
+				_input_action("potion" if is_potion else "card", index)
 		elif event.pressed and not card_preview.visible:
+			for index in last_potions.size():
+				if potion_row.get_child(index).get_global_rect().has_point(event.position):
+					_start_hold(index, event.position, true)
+					return
 			for index in touch_entries.size():
-				if not touch_cards.get_child(index).get_global_rect().has_point(event.position):
-					continue
-				held_card = index
-				hold_start = event.position
-				hold_cancelled = false
-				inspect_timer.start()
-				get_viewport().set_input_as_handled()
-				break
+				if touch_cards.get_child(index).get_global_rect().has_point(event.position):
+					_start_hold(index, event.position, false)
+					return
 
 
 func _receive(args: Array) -> void:
@@ -306,7 +324,7 @@ func _receive(args: Array) -> void:
 	if not model is Dictionary:
 		return
 	if not model.active:
-		_cancel_card_hold()
+		_cancel_hold()
 		card_preview.hide()
 		if has_combat:
 			for zone in [hand, draw_pile, discard]:
@@ -334,13 +352,16 @@ func _receive(args: Array) -> void:
 		_render_rivals(model.rivals)
 		last_rivals = model.rivals
 	if last_potions != model.potions:
+		if held_potion:
+			hold_cancelled = true
+			inspect_timer.stop()
 		_render_potions(model.potions)
 		last_potions = model.potions
-	for potion in potion_row.get_children():
-		potion.disabled = not model.enabled
+	for index in last_potions.size():
+		potion_row.get_child(index).disabled = not last_potions[index].enabled
 
 	if compact_layout:
-		if held_card >= 0 and (held_card >= model.hand.size() or touch_entries[held_card].id != model.hand[held_card].id):
+		if held_index >= 0 and not held_potion and (held_index >= model.hand.size() or touch_entries[held_index].id != model.hand[held_index].id):
 			hold_cancelled = true
 			inspect_timer.stop()
 		_render_touch_hand(model.hand)
@@ -528,7 +549,8 @@ func _render_potions(entries: Array) -> void:
 		child.queue_free()
 	for index in entries.size():
 		var potion := Button.new()
-		potion.text = entries[index]
+		potion.text = entries[index].name
+		potion.tooltip_text = entries[index].text
 		potion.custom_minimum_size.y = 54 if compact_layout else 43
 		var normal := StyleBoxFlat.new()
 		normal.bg_color = Color("#f3d48c")
