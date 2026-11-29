@@ -1,9 +1,9 @@
 import {
   canAffordCard, canRemoveRunCard, canSkipFight, canTakeTurn, CARD_REMOVAL_PRICE,
-  freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveDamage, previewRoundDamage, regularWinsUntilLevelUp,
+  freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveOutcome, previewRoundDamage, regularWinsUntilLevelUp,
 } from './game.mjs';
 import {
-  ACTS, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
+  ACTS, briarHealer, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
   COMPANION_ABILITIES, CRITTERS, getCompanionDescription, getEncounter, hardPerkOptions, hasMysteryRoute,
   isEliteRoute, levelPerkChoices, matchup, MERCHANTS, MUTATIONS, parseRecruitKey, potionPrice, POTIONS,
   POTION_LIMIT, rivalHealth, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition, TYPES,
@@ -139,10 +139,11 @@ function routeGroups(state, seat) {
   return groups;
 }
 
-function stopGroups(state, seat) {
+function stopGroups(state, seat, sharedShop) {
   const player = state.players[seat];
   const atShop = state.phase === 'shop';
-  const remove = player.deck.map((id, index) => choice(`remove:${index}`, 'Remove ' + CARDS[id].name,
+  const buyerSuffix = sharedShop ? `:${seat}` : '';
+  const remove = player.deck.map((id, index) => choice(`remove:${index}${buyerSuffix}`, 'Remove ' + CARDS[id].name,
     `${CARD_REMOVAL_PRICE} gold`,
     { disabled: state.gold < CARD_REMOVAL_PRICE || !canRemoveRunCard(player.deck, index) }));
   if (!atShop) {
@@ -159,23 +160,26 @@ function stopGroups(state, seat) {
   const cards = MERCHANTS[state.encounter].stock.map(({ id, price }) => {
     const sold = state.soldCards.includes(id);
     const priceLabel = sold ? 'Sold' : `${price} gold`;
-    return choice(`buy:${id}`, sold ? 'Sold' : `Buy · ${priceLabel}`, `${CARDS[id].name} · ${priceLabel}`, {
+    return choice(`buy:${id}${buyerSuffix}`, sold ? 'Sold' : `Buy · ${priceLabel}`, `${CARDS[id].name} · ${priceLabel}`, {
       card: cardDetails(state, seat, id), disabled: sold || state.gold < price,
     });
   });
   const potions = Object.entries(POTIONS).map(([id, potion]) => {
     const price = potionPrice(state.encounter, id);
     const sold = (state.soldPotions ?? []).includes(id);
-    return choice(`buy-potion:${id}`, `${potion.name} · ${sold ? 'Sold' : price + ' gold'}`, potion.description, {
+    return choice(`buy-potion:${id}${buyerSuffix}`, `${potion.name} · ${sold ? 'Sold' : price + ' gold'}`, potion.description, {
       disabled: sold || state.gold < price || (player.potions?.length ?? 0) >= POTION_LIMIT,
     });
   });
+  const canLead = sharedShop || seat === 0;
+  const buyer = state.players[1 - seat];
   return [
     group('', [
+      ...(sharedShop ? [choice(`shop-seat:${buyer.id}`, `Shop for ${name(buyer.critterId)} · Player ${buyer.id + 1}`)] : []),
       choice('shop-talk', 'Talk to Charlotte'),
-      choice('leave-shop', 'Return to the trail', 'Choose a fight for a card reward.', { disabled: seat !== 0, tone: 'primary' }),
+      choice('leave-shop', 'Return to the trail', 'Choose a fight for a card reward.', { disabled: !canLead, tone: 'primary' }),
       ...(canSkipFight(state) ? [choice(`route:${SKIP_FIGHT_ROUTE}`, 'Continue without fighting',
-        'Advance to the next level and skip the card reward.', { disabled: seat !== 0 })] : []),
+        'Advance to the next level and skip the card reward.', { disabled: !canLead })] : []),
     ]),
     group('Cards', cards),
     group('Potions', potions, `Used in battle. Your pouch holds ${player.potions?.length ?? 0}/${POTION_LIMIT}.`),
@@ -220,12 +224,26 @@ function rewardChoices(state, seat, recruits, selections) {
 
 export function damageForecast(state, seat, action, index) {
   if (!state.enemies[index]?.hp) return '';
-  const outcome = previewMoveDamage(state, { ...action, player: seat, target: index });
+  const outcome = previewMoveOutcome(state, { ...action, player: seat, target: index });
   if (!outcome) return '';
-  const { hpLoss, blocked } = outcome[index];
-  const extra = outcome.reduce((sum, result) => sum + result.hpLoss, 0) - hpLoss;
-  if (!hpLoss && !blocked && !extra) return '';
-  return `Hit: ${hpLoss} HP loss` + (blocked ? ` · ${blocked} blocked` : '') + (extra ? ` · ${extra} HP to other rivals` : '');
+  const { hits, recoil, surge } = outcome;
+  const { hpLoss, blocked } = hits[index];
+  const extra = hits.reduce((sum, result) => sum + result.hpLoss, 0) - hpLoss;
+  const damage = hpLoss || blocked || extra
+    ? [`Hit: ${hpLoss} HP loss`, blocked && `${blocked} blocked`, extra && `${extra} HP to other rivals`]
+    : [];
+  const retaliation = surge.flatMap((hit, player) => {
+    if (!hit) return [];
+    const fighter = name(state.players[player].critterId);
+    return [hit.hpLoss ? `${fighter} loses ${hit.hpLoss} HP` : `${fighter} blocks ${hit.blocked}`];
+  });
+  const otherRecoil = recoil.reduce((sum, hp) => sum + hp, 0) - recoil[index];
+  const recoilLosses = [recoil[index] && `${recoil[index]} HP here`, otherRecoil && `${otherRecoil} HP to other rivals`].filter(Boolean);
+  return [
+    ...damage,
+    retaliation.length && `Surge: ${retaliation.join(', ')}`,
+    recoilLosses.length && `Recoil: ${recoilLosses.join(', ')}`,
+  ].filter(Boolean).join(' · ');
 }
 
 export function buildCombatUI(state, { seat = 0, pending = false, selection = null, skin = null, compact = false, reducedMotion = false } = {}) {
@@ -273,6 +291,11 @@ export function buildCombatUI(state, { seat = 0, pending = false, selection = nu
       const element = TYPES[defenderType].name;
       const attackerElement = TYPES[attackType].name;
       const statuses = statusEffects(enemy);
+      const healer = enemy.hp > 0 ? briarHealer(state, enemy) : null;
+      if (healer) statuses.push({
+        key: 'ward', label: 'Briar Ward',
+        detail: `${rivalName(healer)} halves attack damage to this rival while alive. Poison bypasses the ward.`,
+      });
       if (multiplier !== 1) statuses.push({
         key: 'matchup', label: multiplier < 1 ? 'Resists ' + attackerElement : 'Weak to ' + attackerElement,
         detail: `${element} takes ×${multiplier} damage from ${attackerElement} attacks, rounded down.`,
@@ -291,7 +314,7 @@ export function buildCombatUI(state, { seat = 0, pending = false, selection = nu
 }
 
 export function buildRunUI(state, {
-  seat = 0, pending = false, status = '', recruits = [], selections = {}, recoveryCode = '', recoveryOpen = false,
+  seat = 0, pending = false, status = '', recruits = [], selections = {}, recoveryCode = '', recoveryOpen = false, sharedScreen = false,
 } = {}) {
   if (!state) return null;
   const screen = state.phase;
@@ -309,12 +332,14 @@ export function buildRunUI(state, {
     model.subtitle = `${seat === 0 ? 'Choose one option.' : 'Player 1 chooses the next route.'} ${progress}`;
     model.groups = routeGroups(state, seat);
   } else if (screen === 'camp' || screen === 'shop') {
+    const sharedShop = screen === 'shop' && sharedScreen && state.players.length === 2;
     model.title = screen === 'shop' ? MERCHANTS[state.encounter].name : 'Campfire';
     if (screen === 'camp' && state.campChoices[seat]) model.subtitle = 'Waiting for your partner.';
     else {
       model.subtitle = screen === 'camp' ? 'Choose one camp action.' : seat === 0 ? '' : 'Player 1 chooses when to leave.';
+      if (sharedShop) model.subtitle = `Shopping for ${name(state.players[seat].critterId)} · Player ${seat + 1}`;
       if (screen === 'shop') model.portrait = 'charlotte';
-      model.groups = stopGroups(state, seat);
+      model.groups = stopGroups(state, seat, sharedShop);
     }
   } else if (screen === 'reward') {
     const event = state.mysteryReward;

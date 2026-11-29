@@ -110,6 +110,7 @@ func _exercise() -> void:
 		_check(not card.show_front and _face(card).disabled, "Draw pile never exposes a drag source")
 	await _exercise_secret_star(battle)
 	await _exercise_touch(battle)
+	await _exercise_surge_forecast(battle)
 	var phone_face := CardFace.new()
 	battle.add_child(phone_face)
 	phone_face.show_card({"id": "cover", "name": "Stand Together", "cost": "1", "text": "Gain 11 Block."})
@@ -129,6 +130,24 @@ func _exercise() -> void:
 		for failure in failures:
 			printerr(failure)
 	quit(int(not failures.is_empty()))
+
+
+func _exercise_surge_forecast(battle: CombatFixture) -> void:
+	var game := _snapshot(["strike", "guard"], [], 2)
+	game.compact = true
+	game.targeting = true
+	game.rivals[0].forecast = "Hit: 4 HP loss · 6 blocked · Surge: Pip loses 1 HP · Recoil: 23 HP here, 20 HP to other rivals"
+	battle.size = Vector2(640, 1100)
+	battle._apply_model(game)
+	await process_frame
+	var rival: Button = battle.rivals.get_child(0)
+	var forecast: Label = rival.find_child("DamageForecast", true, false)
+	_check(forecast.text.split("\n").size() == 3, "Tall touch forecasts put Hit, Surge and Recoil on their own lines")
+	_check(forecast.get_theme_font_size("font_size") == 18 and forecast.has_theme_stylebox_override("normal"), "Tall touch forecasts use larger type and a solid background")
+	_check(forecast.get_global_rect().end.y < battle.touch_cards.global_position.y, "Tall touch forecast stays above the hand")
+	battle.size = Vector2(640, 620)
+	await process_frame
+	_check(forecast.get_theme_font_size("font_size") == 13, "Short touch layouts retain a compact forecast")
 
 
 func _exercise_secret_star(battle: CombatFixture) -> void:

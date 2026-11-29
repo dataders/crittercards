@@ -84,7 +84,7 @@ Priority P1. [Issue #10](https://github.com/dataders/crittercards/issues/10). Ow
 **Done when**
 
 - [ ] On the same draw and starting HP, replay full Block, a legal two-hit cancellation, and rushing that takes the surge and triggers recoil. Verify the indicated target, countdown, HP, and reward path after recoil can finish a fight.
-- [ ] Across every Floodgate level and at least two seeds, run matched solo-starter, co-op-starter, and upgraded profiles. Report rounds, player turns, HP after the next fight, and any losses. Label constructed low-HP starts.
+- [ ] At Act II levels 5 and 9 in the 30-level campaign and on at least two seeds, run matched solo-starter, co-op-starter, and upgraded profiles. Report rounds, player turns, HP after the next fight, and any losses. Label constructed low-HP starts.
 - [ ] In the normal-health sample, both opening styles are viable. Rushing has a tempo win in both starter modes, and blocking has an HP-preservation win in both. Reproduce a case where the survivor can use the full-block counter in co-op.
 - [ ] Verify the current five-card solo and co-op fixtures on the same revision. Include one browser check of the recoil and Block cues. Publish under CC-05.
 
@@ -194,13 +194,13 @@ Estimated **75–95 minutes** of local work, with independent fallbacks. Start w
 | --- | ---: | --- |
 | 1 | 10–15 min | Pin committed and working-tree revisions, run `node --test` against both, and record any divergence by seed and action. Mark which chat owns each dirty path. |
 | 2 | 20–25 min | With the rooms owner or a read-only reviewer, reproduce host restart, guest refresh before restore, and stale/repeated actions on isolated loopback. Record the first wrong state or status and map it to CC-01 or CC-02. If the owner is changing the code, pin a separate snapshot and characterize the contract. |
-| 3 | 20–25 min | Run matched Floodgate trials at levels 5/9/13/17 of Act II using four normal-health seeds per profile, covering solo starter, co-op starter, and upgraded decks. Record turns and HP through the next fight. Use a constructed low-HP edge to separate real risk from normal pacing. |
+| 3 | 20–25 min | Run matched Floodgate trials at Act II levels 5 and 9 in the 30-level campaign using four normal-health seeds per profile, covering solo starter, co-op starter, and upgraded decks. Record turns and HP through the next fight. Use a constructed low-HP edge to separate real risk from normal pacing. |
 | 4 | 15–20 min | Check keyboard and narrow touch targeting plus route/combat/camp/shop/reward save and resume. If browser automation is unavailable, substitute an in-process room and saved-state matrix and retain the browser checks as open. |
 | 5 | 10 min | Update ticket evidence, identify the next single-writer slice, and send one handoff with relevant actions completed and any human or hosted verification still due. |
 
 The first block is ready to run independently of human playtest scheduling or hosting decisions. The current released evidence and newly observed evidence belong on the corresponding issue draft.
 
-### Work already dispatched
+### Earlier verification baseline
 
 | Issue | State | Evidence or next step |
 | --- | --- | --- |
@@ -210,6 +210,15 @@ The first block is ready to run independently of human playtest scheduling or ho
 | CC-04 | Local verified · coordinator | Pinned `68811a9`: both openings won all 48 normal-health pairs across three profiles. Rush won sooner in 2/16 solo-starter, 9/16 co-op-starter, and 3/16 upgraded-solo pairs by player turns. Block preserved more HP in 14/16, 16/16, and 11/16. Both starter lines lost both constructed low-HP starts in each starter profile. |
 | CC-05 | Local verified · coordinator | Clean `68811a9`: 32/32 Node tests. The release owner’s earlier hosted result was `f49a76d`. Await the new exact hosted record. |
 | CC-08 | Local scenes verified · coordinator | On clean `68811a9`, Chrome saved and restored route choice, combat, camp, shop, and reward in solo and shared-screen. The shared-screen Act II transition also round-tripped. An unsupported version showed a recovery message. A version-1 save with malformed nested data raised a rendering error instead. Duplicate-effect checks remain open. |
+
+### November 29 verification
+
+| Area | Evidence | Remaining check |
+| --- | --- | --- |
+| Rooms and recovery | Two clients received bodyless 304s and converged on production `a53485e`. Two Chrome profiles also shared an invite, reloaded the guest, and finished combat and separate rewards. A fresh signed checkpoint crossed two Render preview processes. Fixed-clock tests cover expiry, and Chrome verified that restoring to the same revision clears an old target. [PR #63](https://github.com/dataders/crittercards/pull/63) · [PR #64](https://github.com/dataders/crittercards/pull/64) · [PR #67](https://github.com/dataders/crittercards/pull/67) | Repeat the hosted restart with two physical devices after the recovery changes land. |
+| Local saves | The manual-save preview round-tripped route, combat, merchant, camp, reward and Act II transition in both local modes. Malformed and unsupported saves can be cleared. Completed shop, camp and reward choices persist when the player resumes that checkpoint. [PR #68](https://github.com/dataders/crittercards/pull/68) | Check the final merged revision during release smoke. |
+| Campaign and Floodgate | The current default-deck replays clear all 30 levels and six trials in solo and simultaneous co-op. At the two reachable Floodgate levels, both opening strategies cleared through the next fight in all six sampled upgraded co-op pairs. The bounded sample did not find a two-hit cancellation at normal HP. [PR #69](https://github.com/dataders/crittercards/pull/69) · [PR #70](https://github.com/dataders/crittercards/pull/70) | Record actual choices and pacing in the timed player sessions. |
+| Hosted release | Production `a53485e` passed the six-track playlist, wrap and stop, Music toggle, all six audio byte ranges, ZIP and one-hour attachment checks. Godot slow-load and fallback checks passed on the loader candidate. [PR #66](https://github.com/dataders/crittercards/pull/66) | Pin the next release SHA and rerun the hosted checks. |
 
 ## Run the first human playtest
 

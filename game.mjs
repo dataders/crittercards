@@ -453,10 +453,10 @@ function applyDuelAction(state, action) {
     next.duelStats[1 - action.player].blocked += blocked;
   } : undefined;
   if (action.type === 'play') {
-    playCard(next, action, recordDamage);
+    playCard(next, action, { hit: recordDamage });
     if (actingStats) actingStats.cards[card] = (actingStats.cards[card] ?? 0) + 1;
   }
-  else if (action.type === 'companionStrike') playCompanionMove(next, action, recordDamage);
+  else if (action.type === 'companionStrike') playCompanionMove(next, action, { hit: recordDamage });
   else throw new Error('Choose a duel action.');
 
   const defender = next.players[1 - action.player];
@@ -639,7 +639,7 @@ function supportChanges(state, before) {
   });
 }
 
-function playCard(state, action, reportDamage) {
+function playCard(state, action, report) {
   const player = state.players[action.player];
   if (!Number.isInteger(action.cardIndex) || action.cardIndex < 0 || action.cardIndex >= player.hand.length) {
     throw new Error('Choose a card from your hand.');
@@ -668,12 +668,12 @@ function playCard(state, action, reportDamage) {
       target = state.enemies.findIndex((rival) => rival.hp > 0);
       if (target < 0) break;
     }
-    resolveCardEffect(state, player, card, target, player.critterId, reportDamage);
+    resolveCardEffect(state, player, card, target, player.critterId, report?.hit);
     if (card.target === 'enemy') targets.push(target);
     if (card.damage) lastHitTarget = target;
   }
   recordEffect(state, 'card', card.id, action.player, targets, supportChanges(state, before));
-  if (lastHitTarget !== undefined) finishAttackAction(state, { player: action.player, target: lastHitTarget }, reportDamage);
+  if (lastHitTarget !== undefined) finishAttackAction(state, { player: action.player, target: lastHitTarget }, report);
 }
 
 function defeatEnemy(state, enemy, seat = state.activePlayer) {
@@ -848,18 +848,18 @@ function checkPackDefeat(state) {
   return true;
 }
 
-function resolveSurgeRecoil(state, seat, reportDamage) {
+function resolveSurgeRecoil(state, seat, reportRecoil) {
   for (const [index, rival] of state.enemies.entries()) {
     if (rival.hp === 0) continue;
     const damage = Math.min(rival.hp, Math.ceil(rival.maxHp * FLOODGATE_RECOIL_PERCENT / 100));
     rival.hp -= damage;
-    reportDamage?.(index, 0, damage);
+    reportRecoil?.(index, damage);
     log(state, `Surge recoil costs ${rival.name} ${damage} HP.`);
     if (rival.hp === 0) defeatEnemy(state, rival, seat);
   }
 }
 
-function finishAttackAction(state, { player: playerIndex, target }, reportDamage) {
+function finishAttackAction(state, { player: playerIndex, target }, report) {
   if (state.duel) return;
   if (state.enemies.every(({ hp }) => hp === 0)) {
     finishEncounter(state);
@@ -873,9 +873,9 @@ function finishAttackAction(state, { player: playerIndex, target }, reportDamage
   surger.intent.attacksRemaining -= 1;
   if (surger.intent.attacksRemaining > 0) return;
   const pressedSurger = surger.intent.focusedAttacks === OPENING_SURGE_ATTACKS;
-  const blocked = openingSurge(state, surger);
+  const blocked = openingSurge(state, surger, report?.surgeHit);
   if (checkPackDefeat(state)) return;
-  if (!blocked && pressedSurger) resolveSurgeRecoil(state, playerIndex, reportDamage);
+  if (!blocked && pressedSurger) resolveSurgeRecoil(state, playerIndex, report?.recoil);
   if (state.enemies.every(({ hp }) => hp === 0)) finishEncounter(state);
   else if (state.players[playerIndex].hp === 0) finishTurn(state, playerIndex);
   else if (state.simultaneous && !canTakeTurn(state, state.activePlayer)) state.activePlayer = playerIndex;
@@ -1298,7 +1298,7 @@ export function freeMoveAnimal(state, player) {
   return player.companionId ?? ((state.duel || state.players.length === 1) && CRITTERS[player.critterId].animal ? player.critterId : null);
 }
 
-function playCompanionMove(state, action, reportDamage) {
+function playCompanionMove(state, action, report) {
   const player = state.players[action.player];
   const animal = freeMoveAnimal(state, player);
   if (!animal || player.companionUsed) throw new Error('This free move cannot strike again this turn.');
@@ -1308,26 +1308,37 @@ function playCompanionMove(state, action, reportDamage) {
   const alongside = player.companionId ? ` alongside ${critterName(player)}` : '';
   log(state, `${CRITTERS[animal].name} uses ${ability.name}${alongside}.`);
   const before = supportSnapshot(state);
-  resolveCardEffect(state, player, ability, action.target, animal, reportDamage);
+  resolveCardEffect(state, player, ability, action.target, animal, report?.hit);
   recordEffect(state, 'companion', animal, action.player, [action.target], supportChanges(state, before));
-  finishAttackAction(state, action, reportDamage);
+  finishAttackAction(state, action, report);
 }
 
-export function previewMoveDamage(state, action) {
+export function previewMoveOutcome(state, action) {
   if (!canTakeTurn(state, action.player)) return null;
   const duelTarget = state.duel ? duelOpponent(state, action.player) : null;
   const enemies = duelTarget ? [duelTarget] : state.enemies;
   if (!enemies[action.target]?.hp) return null;
   const snapshot = structuredClone(state);
   if (duelTarget) snapshot.enemies = enemies;
-  const results = snapshot.enemies.map(() => ({ blocked: 0, hpLoss: 0 }));
-  const record = (index, blocked, hpLoss) => {
-    results[index].blocked += blocked;
-    results[index].hpLoss += hpLoss;
+  const hits = enemies.map(() => ({ blocked: 0, hpLoss: 0 }));
+  const recoil = enemies.map(() => 0);
+  const surge = state.players.map(() => null);
+  const report = {
+    hit(index, blocked, hpLoss) {
+      hits[index].blocked += blocked;
+      hits[index].hpLoss += hpLoss;
+    },
+    recoil(index, hpLoss) { recoil[index] += hpLoss; },
+    surgeHit(seat, _incoming, blocked, hpLoss) { surge[seat] = { blocked, hpLoss }; },
   };
-  if (action.type === 'play') playCard(snapshot, action, record);
-  else if (action.type === 'companionStrike') playCompanionMove(snapshot, action, record);
-  return results;
+  if (action.type === 'play') playCard(snapshot, action, report);
+  else if (action.type === 'companionStrike') playCompanionMove(snapshot, action, report);
+  return { hits, recoil, surge };
+}
+
+export function previewMoveDamage(state, action) {
+  const outcome = previewMoveOutcome(state, action);
+  return outcome ? outcome.hits.map(({ blocked, hpLoss }, index) => ({ blocked, hpLoss: hpLoss + outcome.recoil[index] })) : null;
 }
 
 export function botAction(state, seat) {

@@ -3,7 +3,7 @@ import { createTutorial } from './tutorial.mjs';
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, CARD_UNLOCKS, BASE_CARDS, startingLibraryFor,
   ENCOUNTERS, TRAIL, MERCHANTS, CAMPS, LEVEL_PERKS, HARD_PERKS, TYPES, COMPANION_ABILITIES, getCompanionDescription, createRun, applyAction, getEncounter, migrateCampaignRun,
-  ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth, previewMoveDamage,
+  ACTS, LEVELS_PER_ACT, trailPosition, hardPerkOptions, getEnemyIntent, rivalHealth,
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
@@ -12,8 +12,9 @@ import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloPro
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
+import { watchGodotLoad } from './godot-loader.mjs';
 import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
-import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
+import { advanceManualDecisionSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, isUnavailableRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
@@ -42,12 +43,14 @@ function useBrowserCombatControls() {
 }
 compactCombat.addEventListener('change', () => render());
 let godotDelivery;
-let godotLoadTimer;
+let stopGodotLoadWatch;
+let godotLoadSlow = false;
 let godotLoadFailed = false;
 let godotAim = null;
 let godotTurn;
 let godotRunKey;
 let godotRecoveryOpen = false;
+let godotShopSeat = 0;
 const nativeCampaignPhases = new Set(['combat', 'route', 'camp', 'shop', 'reward']);
 let godotAutosave = false;
 const closeEffectHelp = createEffectHelp(game, document.querySelector('#effect-tooltip'));
@@ -1453,17 +1456,31 @@ function animateCombatMotion(motion) {
 function godotSceneSeat(state) {
   if (state.phase === 'combat') return combatSeat(state, ui.room);
   if (ui.room) return ui.room.seat;
+  if (state.phase === 'shop') return godotShopSeat;
   const decisions = state.phase === 'reward' ? state.rewardPicks : state.phase === 'camp' ? state.campChoices : [];
   return Math.max(0, decisions.findIndex((choice) => !choice));
 }
 
 function godotRunModel(state, seat = godotSceneSeat(state)) {
   return buildRunUI(state, {
+    sharedScreen: !ui.room && state.players.length === 2,
     seat, pending: ui.pending, status: ui.error || (ui.notice === 'Saved game loaded.' ? '' : ui.notice),
     recruits: state.phase === 'reward' ? availableRecruits(state, seat) : [],
     selections: { perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat], cardId: ui.drafts[seat], recruit: ui.recruitSelections[seat] },
     recoveryOpen: godotRecoveryOpen, recoveryCode: ui.room?.seat === 0 ? ui.room.recoveryCode : '',
   });
+}
+
+function clearGodotLoadWatch() {
+  stopGodotLoadWatch?.();
+  stopGodotLoadWatch = undefined;
+  godotLoadSlow = false;
+}
+
+function failGodotLoad() {
+  clearGodotLoadWatch();
+  godotLoadFailed = true;
+  render();
 }
 
 function updateGodotBattle(state, primary) {
@@ -1477,11 +1494,14 @@ function updateGodotBattle(state, primary) {
     return;
   }
   if (!godotFrame.hasAttribute('src')) {
+    stopGodotLoadWatch = watchGodotLoad(godotFrame, {
+      onSlow() {
+        godotLoadSlow = true;
+        if (!useBrowserCombatControls()) render();
+      },
+      onFailure: failGodotLoad,
+    });
     godotFrame.src = '/godot-preview/';
-    godotLoadTimer = setTimeout(() => {
-      godotLoadFailed = true;
-      render();
-    }, 12000);
   }
   const seat = godotSceneSeat(state);
   const runKey = [state.runId, state.encounter, state.phase].join(':');
@@ -1563,10 +1583,15 @@ function godotUiAction(state, action, payload) {
       recruitId: selected?.id ?? null, recruitMutation: selected?.mutation ?? null });
   }
   const [kind, id] = action.split(':');
-  if (kind === 'route') return dispatch({ type: 'route', player, routeId: id });
+  if (kind === 'shop-seat') {
+    godotShopSeat = Number(id);
+    render();
+    return;
+  }
+  if (kind === 'route') return dispatch({ type: 'route', player: ui.room ? player : 0, routeId: id });
   if (kind === 'buy') return dispatch({ type: 'buy', player, cardId: id });
   if (kind === 'buy-potion') return dispatch({ type: 'buyPotion', player, potionId: id });
-  if (kind === 'leave-shop') return dispatch({ type: 'leaveShop', player });
+  if (kind === 'leave-shop') return dispatch({ type: 'leaveShop', player: ui.room ? player : 0 });
   if (kind === 'remove' && state.phase === 'shop') return dispatch({ type: 'removeCard', player, cardIndex: Number(id) });
   if (['heal', 'upgrade', 'remove'].includes(kind)) {
     return dispatch({ type: 'camp', player, choice: kind, ...(id !== undefined ? { cardIndex: Number(id) } : {}) });
@@ -1575,7 +1600,7 @@ function godotUiAction(state, action, payload) {
 
 if (godotMode) window.crittercardsGodot = {
   attachView(callback) {
-    clearTimeout(godotLoadTimer);
+    clearGodotLoadWatch();
     godotLoadFailed = false;
     godotDelivery = callback;
     render();
@@ -1715,7 +1740,9 @@ function render() {
   game.toggleAttribute('data-godot-combat', Boolean(primaryGodot && godotBattle));
   game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && godotCampaign));
   const duelTools = botQueueStatus(ui.room) + (state?.duel ? duelStatus(state) : '');
-  const loading = primaryGodot && !godotDelivery ? '<p class="status-line" role="status">Loading Godot…</p>' : '';
+  const loading = primaryGodot && !godotDelivery
+    ? `<p class="status-line" role="status">${godotLoadSlow ? 'Godot is still loading…' : 'Loading Godot…'}</p>`
+    : '';
   const fallback = loading || (canUseGodot && !primaryGodot) ? `<div class="godot-fallback">${loading}${godotLoadFailed ? retryGodot : browserControls}</div>` : '';
   const nativeSaveAndChoose = primaryGodot && canSaveAndChoose
     ? `<div class="godot-fallback">${button('Save &amp; choose cousin', 'save-and-choose', { style: 'ghost', disabled: ui.pending })}</div>${ui.error ? messages : ''}`
@@ -1775,6 +1802,7 @@ function render() {
 }
 
 function acceptState(state, previous) {
+  if (state?.phase === 'shop' && (previous?.phase !== 'shop' || previous.encounter !== state.encounter)) godotShopSeat = 0;
   const acquisitions = potionAcquisitions(state, previous);
   if (acquisitions.length) {
     potionAlert.textContent = acquisitions.join(' ');
@@ -1827,6 +1855,7 @@ function attachRoom(room) {
   ui.savedRunOrigin = null;
   ui.savedRecruitSeat = null;
   let latestState = room.state;
+  let latestInstance = room.instanceId;
   let deferredRender;
   writeStorage(sessionStorage, roomKey, { code: room.code, token: room.token });
   acceptState(latestState, null);
@@ -1849,6 +1878,15 @@ function attachRoom(room) {
 
   ui.stopWatching = room.watch(() => {
     if (ui.room !== room) return;
+    if (room.instanceId !== latestInstance) {
+      clearAttackDrag();
+      setAimedMove();
+      godotAim = null;
+      godotRecoveryOpen = false;
+      if (latestState?.phase === 'combat') godotDelivery?.('{"active":false,"run_ui":{}}');
+      latestInstance = room.instanceId;
+      latestState = null;
+    }
     acceptState(room.state, latestState);
     latestState = room.state;
     ui.error = '';
@@ -1908,14 +1946,14 @@ function dispatch(action) {
   }
   try {
     const previous = ui.run;
-    ui.run = applyAction(previous, action);
+    const next = applyAction(previous, action);
+    if (['draft', 'camp', 'buy', 'buyPotion', 'removeCard'].includes(action.type) &&
+        !advanceManualDecisionSave(localStorage, previous, next, ui.savedRunOrigin ?? 'local')) {
+      throw new Error('Could not write this choice to the saved game. Please try again.');
+    }
+    ui.run = next;
     if (previous.daily && Array.isArray(previous.dailyActions)) ui.run.dailyActions.push(action);
     acceptState(ui.run, previous);
-    if (action.type === 'draft' && previous.players.length === 1 && ['route', 'victory'].includes(ui.run.phase)) {
-      if (!advanceSoloRewardSave(localStorage, previous, ui.run, ui.savedRunOrigin ?? 'local')) {
-        ui.error = 'Reward claimed. This browser could not update your saved game.';
-      }
-    }
   } catch (error) {
     ui.error = error.message;
   }
@@ -2328,7 +2366,7 @@ const { clearAttackDrag, setAimedMove, selectTarget, isDragging, aimedControl } 
   if (!player || control.closest('.combat-screen')?.dataset.turn !== combatTurn(state, action.player) ||
       (action.type === 'play' && player.hand[action.cardIndex] !== control.dataset.id) ||
       (action.type === 'companionStrike' && player.companionUsed)) return null;
-  return previewMoveDamage(state, action);
+  return damageForecast(state, action.player, action, target);
 });
 
 function renderBattleCards(state) {
@@ -2461,7 +2499,7 @@ document.addEventListener('click', async (event) => {
       godotLoadFailed = false;
       combatControlPreference = false;
       godotDelivery = undefined;
-      clearTimeout(godotLoadTimer);
+      clearGodotLoadWatch();
       godotFrame.removeAttribute('src');
     }
     render();

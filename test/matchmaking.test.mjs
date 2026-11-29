@@ -343,3 +343,34 @@ test('conditional room polls are authenticated and scoped to the seat and revisi
   assert.equal(updated.body.revision, picked.body.revision);
   assert.notEqual(updated.headers.ETag, tag);
 });
+
+test('room recovery invalidates old validators and actions at the same revision', async (t) => {
+  useRecoverySecret(t);
+  const original = createClient();
+  const host = (await original('/api/rooms', { body: { critterId: 'fox' } })).body;
+  const path = roomPath(host);
+  const previous = await readRoom(original, host);
+
+  const restarted = createClient();
+  const restored = await restarted('/api/rooms/recover', { body: { recoveryCode: host.recoveryCode } });
+  assert.equal(restored.body.revision, previous.body.revision);
+  const updated = await restarted(path, {
+    token: host.token, headers: { 'if-none-match': previous.headers.ETag },
+  });
+  assert.equal(updated.status, 200);
+  assert.notEqual(updated.headers.ETag, previous.headers.ETag);
+
+  const action = { type: 'deck' };
+  const stale = await restarted(`${path}/actions`, {
+    token: host.token, body: { revision: host.revision, instanceId: host.instanceId, action },
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.snapshot.instanceId, restored.body.instanceId);
+  assert.equal(stale.body.snapshot.revision, restored.body.revision);
+
+  const current = await restarted(`${path}/actions`, {
+    token: host.token, body: { revision: host.revision, instanceId: restored.body.instanceId, action },
+  });
+  assert.equal(current.status, 200);
+  assert.equal(current.body.instanceId, restored.body.instanceId);
+});

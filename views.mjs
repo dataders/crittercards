@@ -145,7 +145,7 @@ export function intentLabel(intent, enemy, state, brief = false) {
       const timing = count === 1 ? 'the next attack' : `the next ${count} attacks`;
       if (brief) return `Opening Surge · hits ${hits} after ${timing}`;
       const rush = count === 2 ? 'Aim both attacks here' : intent.focusedAttacks === 1 ? 'Aim the next attack here' : '';
-      const recoil = rush ? ` ${rush}. If nobody fully blocks, recoil deals ${FLOODGATE_RECOIL_PERCENT}% max HP to both rivals through Block.` : '';
+      const recoil = rush ? ` ${rush}. If at least one familiar survives and no hit is fully blocked, recoil deals ${FLOODGATE_RECOIL_PERCENT}% max HP to each living rival through Block.` : '';
       return `Opening Surge · hits ${hits} after ${timing} or at round end${damageRule}. Fully block one hit to strip rival Block and make them Vulnerable.${recoil}`;
     }
     return `${intent.type === 'eclipse' ? 'Eclipse · ' : ''}Hits ${hits}${intent.type === 'eclipse' ? ' and applies Vulnerable' : ''}${damageRule}`;
