@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { POTION_LIMIT, TRAIL, getEncounter, isEliteRoute, parseRecruitKey } from '../data.mjs';
+import { CAMPS, POTION_LIMIT, TRAIL, getEncounter, hasMysteryRoute, isEliteRoute, parseRecruitKey } from '../data.mjs';
 import { applyAction, createRun } from '../game.mjs';
 import { updateSoloProgress } from '../solo-progress.mjs';
 import { validateSavedRun } from '../storage.mjs';
@@ -22,11 +22,16 @@ function findOutcome(kind, encounter = 0, critters) {
   throw Error('Could not find ' + kind);
 }
 
-test('every level has Mystery as option three and seeded rolls split evenly with rare recruit finds', () => {
-  assert.ok(TRAIL.every((routes) => routes[2].id === 'mystery'));
+test('Mystery is available outside campfire levels and seeded rolls split evenly with rare recruit finds', () => {
+  const levels = TRAIL.map((_, index) => index).filter(hasMysteryRoute);
+  assert.equal(levels.length, TRAIL.length - CAMPS.length);
+  for (const index of CAMPS) {
+    assert.equal(hasMysteryRoute(index), false);
+    assert.throws(() => mystery(startAt(8, index)), /campfire levels/);
+  }
   const outcomes = { ambush: 0, potion: 0, card: 0, mutation: 0 };
   for (let seed = 0; seed < 6000; seed++) {
-    const state = mystery(startAt(seed, seed % TRAIL.length));
+    const state = mystery(startAt(seed, levels[seed % levels.length]));
     outcomes[state.mysteryReward?.kind ?? 'ambush']++;
   }
   assert.ok(outcomes.ambush > 2850 && outcomes.ambush < 3150, JSON.stringify(outcomes));

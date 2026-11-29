@@ -6,7 +6,7 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection } from './data.mjs';
+import { deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute } from './data.mjs';
 import { dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -780,7 +780,8 @@ function trailMap(state) {
       <h2><span>${bossLevel ? '♛' : '✦'}</span> Level ${index + 1}${bossLevel ? ` · ${escape(act.boss)}` : ''}</h2>
       ${canSkipFight(state) ? `<div class="turn-actions">${skipFightButton(canLead)}</div>` : ''}
       <div class="route-options">
-        ${routes.filter(({ id }) => state.daily ? id === 'steady' : id !== 'mystery-ambush').map((route) => {
+        ${routes.filter(({ id }) => state.daily ? id === 'steady' :
+          id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(level))).map((route) => {
           if (route.id === 'mystery') {
             return `<div class="route-choice route-choice-mystery">
               <button type="button" class="route-option route-mystery" data-do="route" data-id="mystery" ${canLead ? '' : 'disabled'}>
@@ -2074,7 +2075,11 @@ function carryOverDevUnlocks() {
     if (!scene) return;
     runDevJump((existing) => {
       const current = existing?.encounter ?? 0;
-      if (scene === 'mystery') return { scene, level: current + 1, round: 1 };
+      if (scene === 'mystery') {
+        const destination = TRAIL.findIndex((_, index) => index >= current && hasMysteryRoute(index));
+        if (destination < 0) throw new Error('No Mystery route ahead. Choose an earlier level to revisit one.');
+        return { scene, level: destination + 1, round: 1 };
+      }
       const stops = scene === 'merchant' ? Object.keys(MERCHANTS).map(Number) : CAMPS;
       const visited = (scene === 'merchant' ? existing?.visitedShops : existing?.visitedCamps) ?? [];
       const destination = stops.find((stop) => stop >= current && !visited.includes(stop));
