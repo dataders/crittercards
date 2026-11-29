@@ -33,6 +33,8 @@ Everyone starts with 15 cards. Twelve are shared, including Claw Strike, Hold Fa
 
 The [main game](/) uses Godot combat. [Classic combat](/classic) uses the same saves and co-op rooms. See the [Godot setup and build notes](spikes/godot-card-framework/README.md).
 
+Charlotte’s [shop portrait](assets/charlotte.webp) was generated for Crittercards with OpenAI ImageGen and resized to a 384 × 384 WebP for the merchant screen.
+
 The daily leaderboard verifies each result by replaying its actions. The all-time board keeps each player's best verified score across dates. Set `CRITTERCARDS_LEADERBOARD_FILE` to a file in an existing writable persistent directory to keep both boards across restarts. On Render, use a path on a mounted persistent disk, such as `/var/data/crittercards-leaderboard.json`.
 
 
