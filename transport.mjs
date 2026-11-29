@@ -1,7 +1,11 @@
 const pollDelay = 800;
 
+export function isUnavailableRoomError(error) {
+  return error.status === 404 || error.status === 410;
+}
+
 export function isTerminalRoomError(error) {
-  return [403, 404, 410].includes(error.status);
+  return error.status === 403 || isUnavailableRoomError(error);
 }
 
 async function request(path, { method = 'GET', token, data, poll = false, etag } = {}) {

@@ -16,7 +16,7 @@ import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
 import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
-import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
+import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, isUnavailableRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
 
 const game = document.querySelector('#game');
 const potionAlert = document.createElement('div');
@@ -1852,11 +1852,11 @@ function attachRoom(room) {
       render();
       return;
     }
-    if (error.status === 404) {
+    if (isUnavailableRoomError(error)) {
       ui.stopWatching?.();
       ui.room = null;
       ui.reconnect = { code: room.code, token: room.token };
-      ui.error = '';
+      ui.error = error.status === 410 ? error.message : '';
       render();
       return;
     }
@@ -2765,9 +2765,10 @@ if (savedRoom && (!invite || invite === savedRoom.code)) {
   runRemote(async () => {
     try { attachRoom(await resumeRoom(savedRoom.code, savedRoom.token)); }
     catch (error) {
-      if (error.status === 404) {
+      if (isUnavailableRoomError(error)) {
         ui.reconnect = savedRoom;
         ui.mode = 'online';
+        ui.error = error.status === 410 ? error.message : '';
         return;
       }
       if (!isTerminalRoomError(error)) {
