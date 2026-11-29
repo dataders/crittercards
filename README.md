@@ -70,7 +70,9 @@ Use **Save game** during a run and **Continue saved game** on the opening screen
 
 ## Headless Dev Box
 
-During a campaign, open **Menu → Flag this moment** after a move you want to revisit. Add what you expected to happen and download the report. It stays on your device until you share the file. Open **Dev Box → Battle replay → Open a flagged moment** or the [replay viewer](/moment-replay.html), then choose the file. Step forward to replay the recorded action using the current game rules. A report taken before any recorded move shows the current position.
+During a campaign, open **Menu → Flag this moment** after a move you want to revisit. Add what you expected to happen and download the report. It stays on your device until you share the file.
+
+To review a report, open **Menu → Dev Box** and enter the shared Dev Box password. Choose **Battle replay → Open a flagged moment**, select the file, and step forward to replay the recorded action. A report taken before any recorded move shows the current position. Friends can use the same password in their own browsers.
 
 To check a report from the command line, run `node scripts/replay-moment.mjs report.json`. To keep an agreed outcome as a regression test, save the report as `test/fixtures/moment-<description>.json`. The regular `node --test` run replays each such file and checks its outcome.
 

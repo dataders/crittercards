@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dev Box · Crittercards</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="game-main">
+    <section class="lobby-panel" aria-labelledby="title">
+      <h1 id="title">Sign in to Dev Box</h1>
+      <form id="login" class="form-row" method="post">
+        <label class="field">Shared password <input name="password" type="password" required autocomplete="current-password" autofocus></label>
+        <button class="button button-primary">Sign in</button>
+        <a class="button button-ghost" href="/">Back to game</a>
+      </form>
+      <p role="alert" id="error"></p>
+    </section>
+  </main>
+  <script type="module">
+    const form = document.querySelector('#login');
+    const errorLine = document.querySelector('#error');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submit = form.querySelector('button');
+      submit.disabled = true;
+      errorLine.textContent = '';
+      try {
+        const response = await fetch('/dev-box/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: form.elements.password.value }),
+        });
+        if (!response.ok) throw new Error((await response.json()).message);
+        location.replace(location.pathname === '/moment-replay.html' ? '/moment-replay.html' : '/?dev-box');
+      } catch (error) {
+        errorLine.textContent = error.message || 'Could not sign in. Please try again.';
+        form.elements.password.select();
+      } finally {
+        submit.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

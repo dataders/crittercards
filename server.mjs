@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -25,17 +25,25 @@ const hourSoundtrackFile = 'crittercards-faster-soundtrack-one-hour.mp3';
 const hourSoundtrackDownload = `/downloads/${hourSoundtrackFile}`;
 const enchantedWoodsAlbum = '/assets/crittercards-enchanted-woods-album.zip';
 const staticFiles = new Set([
-  '/index.html', '/soundtrack.html', '/styles.css', '/app.mjs', '/dev-box.mjs', '/game.mjs', '/transport.mjs',
+  '/index.html', '/soundtrack.html', '/styles.css', '/app.mjs', '/game.mjs', '/transport.mjs',
   '/audio.mjs', '/solo-progress.mjs', '/combat-input.mjs', '/combat-effects.mjs', '/data.mjs', '/storage.mjs', '/view-state.mjs', '/views.mjs', '/godot-loader.mjs',
   '/assets/crittercards-soundtrack.zip', enchantedWoodsAlbum,
   '/godot-client.html', '/godot-client.css', '/godot-client.mjs', '/godot-models.mjs',
   '/tutorial.css', '/tutorial.mjs',
   '/moment-tools.mjs', '/moment-tools.css', '/moments.mjs',
-  '/moment-replay.html', '/moment-replay.mjs', '/moment-replay.css',
   ...['godot', 'godot-third-party', 'card-framework', 'card-art'].map((name) => '/godot-preview/licenses/' + name + '.txt'),
   ...['html', 'js', 'wasm', 'pck', 'png', 'icon.png', 'apple-touch-icon.png',
     'audio.worklet.js', 'audio.position.worklet.js'].map((ext) => '/godot-preview/index.' + ext),
 ]);
+const devFiles = new Map([
+  ['/dev-box/controls', 'dev-controls.html'],
+  ['/dev-box.mjs', 'dev-box.mjs'],
+  ['/dev-controls.mjs', 'dev-controls.mjs'],
+  ['/moment-replay.html', 'moment-replay.html'],
+  ['/moment-replay.mjs', 'moment-replay.mjs'],
+  ['/moment-replay.css', 'moment-replay.css'],
+]);
+const devSessionSeconds = 8 * 60 * 60;
 const assetPath = /^\/assets\/(?:[\w-]+\/)*[\w.-]+\.(?:avif|gif|ico|jpe?g|mp3|png|svg|webp|woff2)$/i;
 const types = {
   avif: 'image/avif', css: 'text/css; charset=utf-8', gif: 'image/gif',
@@ -678,6 +686,21 @@ async function serveStatic(request, response, pathname) {
   }
 }
 
+async function serveDevFile(request, response, filename, status = 200) {
+  if (!['GET', 'HEAD'].includes(request.method)) throw new RequestError(405, 'Method not allowed.');
+  const content = await readFile(new URL(filename, import.meta.url));
+  response.writeHead(status, {
+    'Content-Type': types[filename.split('.').at(-1)],
+    'Content-Length': content.length,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'no-referrer',
+    Vary: 'Cookie',
+  });
+  response.end(request.method === 'HEAD' ? undefined : content);
+}
+
 export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LEADERBOARD_FILE } = {}) {
   const rooms = new Map();
   const friendProfiles = new Map();
@@ -685,6 +708,9 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
   const devPassword = process.env.CRITTERCARDS_DEV_PASSWORD;
   const onRender = process.env.RENDER === 'true';
   const renderHostname = process.env.RENDER_EXTERNAL_HOSTNAME;
+  const devSessions = new Map();
+  const sessionCookie = (token, maxAge) =>
+    `crittercards_dev=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${onRender ? '; Secure' : ''}`;
   let devFailures = 0;
   let devRetryAt = 0;
   const digest = (value) => createHash('sha256').update(value).digest();
@@ -697,26 +723,32 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         sendJson(response, 200, { build: /^[a-f0-9]{40}$/i.test(commit ?? '') ? commit : null }, { 'Cache-Control': 'no-store' });
         return;
       }
-      if (['/dev-box', '/dev-box/available', '/dev-box/login'].includes(pathname)) {
+      if (pathname === '/dev-box' || pathname.startsWith('/dev-box/') || devFiles.has(pathname)) {
         const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host ?? '');
         const localAddress = ['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress);
         const allowedHost = onRender
           ? Boolean(renderHostname && request.headers.host === renderHostname)
           : localHost && localAddress;
-        if (!devPassword || !allowedHost) {
-          throw new RequestError(404, 'Page not found.');
-        }
+        if (!devPassword || !allowedHost) throw new RequestError(404, 'Page not found.');
+
+        const token = /(?:^|;\s*)crittercards_dev=([a-zA-Z0-9_-]{43})(?:;|$)/.exec(request.headers.cookie ?? '')?.[1];
+        const now = Date.now();
+        const authenticated = (devSessions.get(token) ?? 0) > now;
         if (pathname === '/dev-box/available' && request.method === 'GET') {
-          sendJson(response, 200, { available: true }, { 'Cache-Control': 'no-store' });
+          sendJson(response, 200, { available: true, authenticated }, { Vary: 'Cookie' });
           return;
         }
-        if (pathname === '/dev-box/login') {
+        if (pathname === '/dev-box/login' || pathname === '/dev-box/logout') {
           const protocol = onRender ? 'https' : 'http';
           if (request.method !== 'POST' || request.headers.origin !== `${protocol}://${request.headers.host}`) {
             throw new RequestError(403, 'Open Dev Box from the game menu.');
           }
+          if (pathname === '/dev-box/logout') {
+            devSessions.delete(token);
+            sendJson(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
+            return;
+          }
           const { password } = await readJson(request);
-          const now = Date.now();
           if (now >= devRetryAt) {
             devFailures = 0;
             devRetryAt = now + 300000;
@@ -726,14 +758,34 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
             devFailures++;
             throw new RequestError(401, 'Incorrect password.');
           }
-          sendJson(response, 200, { ok: true }, { 'Cache-Control': 'no-store' });
+          for (const [id, expires] of devSessions) {
+            if (now >= expires) devSessions.delete(id);
+          }
+          devSessions.delete(token);
+          if (devSessions.size >= 500) devSessions.delete(devSessions.keys().next().value);
+          const next = randomBytes(32).toString('base64url');
+          devSessions.set(next, now + devSessionSeconds * 1000);
+          sendJson(response, 200, { ok: true }, { 'Set-Cookie': sessionCookie(next, devSessionSeconds) });
           return;
         }
-        if (pathname === '/dev-box' && request.method === 'GET') {
-          response.writeHead(302, { Location: '/godot', 'Cache-Control': 'no-store' }).end();
+        if (pathname === '/dev-box' && ['GET', 'HEAD'].includes(request.method)) {
+          if (authenticated) {
+            response.writeHead(302, { Location: '/?dev-box', 'Cache-Control': 'private, no-store', Vary: 'Cookie' }).end();
+          } else {
+            await serveDevFile(request, response, 'dev-login.html');
+          }
           return;
         }
-        throw new RequestError(405, 'Method not allowed.');
+        if (devFiles.has(pathname)) {
+          if (!authenticated && pathname === '/moment-replay.html') {
+            await serveDevFile(request, response, 'dev-login.html', 401);
+            return;
+          }
+          if (!authenticated) throw new RequestError(401, 'Sign in to Dev Box first.');
+          await serveDevFile(request, response, devFiles.get(pathname));
+          return;
+        }
+        throw new RequestError(404, 'Page not found.');
       }
       if (!pathname.startsWith('/api/')) {
         await serveStatic(request, response, pathname);

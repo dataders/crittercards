@@ -1,4 +1,3 @@
-import { createDevPractice, decodeBattleCode, devCampaignLevels, devPracticeOpponents, jumpDevScene } from './dev-box.mjs';
 import { installMomentTools } from './moment-tools.mjs';
 import { createTutorial } from './tutorial.mjs';
 import {
@@ -31,10 +30,14 @@ const versionLink = document.querySelector('#game-version-link');
 versionLink.href = godotMode ? '/classic' : '/';
 versionLink.textContent = godotMode ? 'Classic version' : 'Godot version';
 let devAvailable = false;
-let devUnlocked = false;
+const directDevBox = new URL(location.href).searchParams.has('dev-box');
 fetch('/dev-box/available', { cache: 'no-store' }).then((response) => {
   devAvailable = response.ok;
-  if (devAvailable) document.querySelector('#open-dev-box').hidden = false;
+  if (devAvailable) {
+    const opener = document.querySelector('#open-dev-box');
+    opener.hidden = false;
+    if (directDevBox && !readStorage(sessionStorage, roomKey, null)) opener.click();
+  }
 }).catch(() => {});
 const godotFrame = document.querySelector('#godot-battle');
 const compactCombat = matchMedia('(max-width: 38rem), (max-width: 60rem) and (max-height: 32rem)');
@@ -91,7 +94,6 @@ const mutationCollectionKey = 'crittercards.mutations.v1';
 const progressKey = 'crittercards.progress.v1';
 const cardKey = 'crittercards.cards.v1';
 const roomKey = 'crittercards.room.v1';
-const devCheckpointKey = 'crittercards.dev-checkpoint.v1';
 const dailyKey = 'crittercards.daily.v1';
 const dailyBoardKey = 'crittercards.daily-board.v1';
 const favoritesKey = 'crittercards.favorites.v1';
@@ -2071,293 +2073,112 @@ function loadDevRun(state, notice) {
   render();
 }
 
-function encodeBattleCode(state) {
-  const bytes = new TextEncoder().encode(JSON.stringify(state));
-  return 'CC1-' + btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
+const devLogin = document.querySelector('#dev-login');
+const devActions = document.querySelector('#dev-actions');
+let devOpening = 0;
+
+function lockDevControls(message = '') {
+  devOpening += 1;
+  devActions.replaceChildren();
+  devActions.hidden = true;
+  devLogin.hidden = false;
+  devLogin.reset();
+  devStatus.textContent = message;
 }
 
-function carryOverDevUnlocks() {
-  const oldCollection = readStorage(localStorage, 'dev-box.' + collectionKey, []);
-  const oldMutations = readStorage(localStorage, 'dev-box.' + mutationCollectionKey, {});
-  if (Array.isArray(oldCollection) && oldCollection.length) {
-    const animals = [...new Set([
-      ...collection, ...readStorage(localStorage, collectionKey, []),
-      ...oldCollection.filter((id) => Object.hasOwn(CRITTERS, id)),
-    ])];
-    if (writeStorage(localStorage, collectionKey, animals)) animals.forEach((id) => collection.add(id));
-  }
-  if (Array.isArray(oldMutations.variants) && oldMutations.variants.length) {
-    refreshMutationCollection();
-    const skins = [...new Set([...variants, ...oldMutations.variants.filter((key) => parseRecruitKey(key)?.mutation)])];
-    const equipped = { ...oldMutations.equipped, ...Object.fromEntries(skinPreferences) };
-    if (saveMutationCollection({ variants: skins, equipped })) refreshMutationCollection();
-  }
-  if (localStorage.getItem(saveKey) === null && !godotSoloSaveStatus(localStorage).saved) {
-    const { saved } = savedRunStatus({ getItem: (key) => localStorage.getItem('dev-box.' + key) });
-    if (saved) writeStorage(localStorage, saveKey, saved);
-  }
-}
-
-{
-  const login = document.querySelector('#dev-login');
-  const actions = document.querySelector('#dev-actions');
-  devTools.addEventListener('close', () => {
-    devUnlocked = false;
-    login.reset();
-    login.hidden = false;
-    actions.hidden = true;
-    if (ui.run?.practiceBot) render();
-  });
-  login.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const submit = login.querySelector('button');
-    submit.disabled = true;
-    devStatus.textContent = '';
-    try {
-      const response = await fetch('/dev-box/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: login.elements.password.value }),
-      });
-      if (!response.ok) throw new Error((await response.json()).message);
-      if (!devTools.open) return;
-      carryOverDevUnlocks();
-      devUnlocked = true;
-      login.reset();
-      login.hidden = true;
-      actions.hidden = false;
-      const targets = document.querySelector('#dev-effects').elements.target;
-      const state = ui.run;
-      targets.innerHTML = state?.phase === 'combat' ? [
-        ...state.players.filter((player) => player.hp > 0).map((player) =>
-          `<option value="player:${player.id}">${escape(CRITTERS[player.critterId].name)} · ${state.practiceBot && player.id === 1 ? 'Bot' : playerName(player.id)}</option>`),
-        ...(state.duel ? [] : state.enemies.flatMap((enemy, index) => enemy.hp > 0
-          ? [`<option value="enemy:${index}">${escape(enemy.name)} · Rival ${index + 1}</option>`] : [])),
-      ].join('') : '<option value="">Start a battle first</option>';
-      render();
-      actions.querySelector('select').focus();
-    } catch (error) {
-      devStatus.textContent = error.message;
-    } finally {
-      submit.disabled = false;
-    }
-  });
-  const unlock = document.querySelector('#dev-unlock');
-  unlock.elements.animal.innerHTML = mutationAnimals
-    .map((id) => `<option value="${escape(id)}">${escape(CRITTERS[id].name)} · ${escape(CRITTERS[id].animal)}</option>`).join('');
-  unlock.elements.mutation.insertAdjacentHTML('beforeend', Object.entries(MUTATIONS)
-    .map(([id, { name }]) => `<option value="${escape(id)}">${escape(name)}</option>`).join(''));
-  document.querySelector('#dev-unlock-all').addEventListener('click', () => {
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    const animals = mutationAnimals;
-    const kinds = Object.keys(MUTATIONS);
-    if (!writeStorage(localStorage, collectionKey, [...new Set([...collection, ...animals])])) {
-      devStatus.textContent = 'This browser could not save the unlocks.';
+async function showDevControls() {
+  const opening = ++devOpening;
+  devLogin.hidden = true;
+  devStatus.textContent = 'Opening Dev Box…';
+  try {
+    const response = await fetch('/dev-box/controls', { cache: 'no-store' });
+    if (opening !== devOpening || !devTools.open) return;
+    if (response.status === 401) {
+      lockDevControls();
+      devLogin.elements.password.focus();
       return;
     }
-    animals.forEach((id) => collection.add(id));
-    refreshMutationCollection();
-    const skins = animals.flatMap((id) => kinds.map((kind) => recruitKey(id, kind)));
-    if (saveMutationCollection({
-      variants: [...new Set([...variants, ...skins])],
-      equipped: Object.fromEntries(skinPreferences),
-    })) {
-      skins.forEach((key) => variants.add(key));
-      devStatus.textContent = `All ${skins.length} mutations and ${animals.length + 1} animals are unlocked, including Eclipse.`;
-    } else {
-      devStatus.textContent = 'All animals were unlocked, but this browser could not save the mutations.';
-    }
-    render();
-  });
-  unlock.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    const id = unlock.elements.animal.value;
-    const mutation = unlock.elements.mutation.value;
-    if (!mutationAnimals.includes(id) || (mutation && !Object.hasOwn(MUTATIONS, mutation))) return;
-    if (!writeStorage(localStorage, collectionKey, [...new Set([...collection, id])])) {
-      devStatus.textContent = 'This browser could not save the unlock.';
-      return;
-    }
-    collection.add(id);
-    if (mutation) {
-      refreshMutationCollection();
-      const key = recruitKey(id, mutation);
-      const equipped = { ...Object.fromEntries(skinPreferences), [id]: mutation };
-      if (!saveMutationCollection({ variants: [...new Set([...variants, key])], equipped })) {
-        devStatus.textContent = 'The animal was unlocked, but this browser could not save the skin.';
-        render();
-        return;
-      }
-      variants.add(key);
-      skinPreferences.set(id, mutation);
-      devStatus.textContent = `${MUTATIONS[mutation].name} ${CRITTERS[id].name} is unlocked and equipped.`;
-    } else devStatus.textContent = `${CRITTERS[id].name} is unlocked in Dev Box.`;
-    render();
-  });
-  document.querySelector('#dev-character-selection').addEventListener('click', () => {
-    if (!devUnlocked || ui.room || ui.reconnect || ui.run?.daily) return;
-    ui.picks = [null, null];
-    ui.companions = [null, null];
-    ui.pickSeat = 0;
-    devTools.close();
-    home('solo', true);
-  });
-  const devJump = document.querySelector('#dev-jump');
-  function devCampaign() {
-    const existing = ui.run ?? savedRunStatus(localStorage).saved?.state ?? godotSoloSaveStatus(localStorage).saved?.state;
-    const run = existing?.practiceBot ? null : existing;
-    return { run, shortCampaign: run ? run.shortCampaign === true : true };
-  }
-
-  function runDevJump(getDestination) {
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    try {
-      const { run, shortCampaign } = devCampaign();
-      const levels = devCampaignLevels(shortCampaign);
-      const settings = getDestination(run, levels);
-      const state = jumpDevScene(run ?? createRun(['fox'], Date.now(), undefined, undefined, { shortCampaign }), settings);
-      loadDevRun(state, `Dev Box · Level ${levels.indexOf(state.encounter) + 1}`);
-    } catch (error) {
-      devStatus.textContent = error.message;
-    }
-  }
-  devTools.addEventListener('toggle', () => {
-    if (devTools.open) devJump.elements.level.max = devCampaign().shortCampaign ? CAMPAIGN_LEVELS : TRAIL.length;
-  });
-  devJump.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    runDevJump(() => ({
-      scene: fields.get('scene'), level: Number(fields.get('level')), round: Number(fields.get('round')),
-    }));
-  });
-  document.querySelector('#dev-quick-jump').addEventListener('click', (event) => {
-    const scene = event.target.closest('[data-dev-jump]')?.dataset.devJump;
-    if (!scene) return;
-    runDevJump((existing, levels) => {
-      const current = existing?.encounter ?? 0;
-      if (scene === 'mystery') {
-        const destination = levels.find((index) => index >= current && hasMysteryRoute(index));
-        if (destination === undefined) throw new Error('No Mystery route ahead. Choose an earlier level to revisit one.');
-        return { scene, level: levels.indexOf(destination) + 1 };
-      }
-      const stops = levels.filter((id) => scene === 'merchant' ? MERCHANTS[id] : CAMPS.includes(id));
-      const visited = (scene === 'merchant' ? existing?.visitedShops : existing?.visitedCamps) ?? [];
-      const destination = stops.find((stop) => stop >= current && !visited.includes(stop));
-      if (destination === undefined) throw new Error(`No ${scene} ahead. Choose an earlier level to revisit one.`);
-      return { scene, level: levels.indexOf(destination) + 1 };
-    });
-  });
-
-  const practice = document.querySelector('#dev-practice');
-  practice.elements.fighter.innerHTML = Object.values(CRITTERS).filter(({ animal }) => animal)
-    .map(({ id, name, animal }) => `<option value="${id}">${escape(name)} · ${escape(animal)}</option>`).join('');
-  practice.elements.opponent.innerHTML = '<option value="bot">1v1 bot</option>' +
-    [...devPracticeOpponents].map(([name, enemy]) =>
-      `<option value="${escape(name)}">${enemy.boss ? 'Boss · ' : ''}${escape(name)}</option>`).join('');
-  practice.elements.opponent.selectedIndex = 1;
-  practice.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    const fields = new FormData(practice);
-    const opponent = fields.get('opponent');
-    try {
-      const state = createDevPractice({
-        fighter: fields.get('fighter'), opponent,
-        hp: fields.get('hp') ? Number(fields.get('hp')) : undefined,
-        block: Number(fields.get('block')), energy: Number(fields.get('energy')),
-      });
-      loadDevRun(state, opponent === 'bot' ? 'Dev Box · Practice duel' : 'Dev Box · Practice battle');
-    } catch (error) {
-      devStatus.textContent = error.message;
-    }
-  });
-
-  const effects = document.querySelector('#dev-effects');
-  effects.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!devUnlocked || ui.room || ui.reconnect || ui.run?.phase !== 'combat') return;
-    const state = structuredClone(ui.run);
-    const [kind, index] = effects.elements.target.value.split(':');
-    const target = (kind === 'player' ? state.players : state.enemies)[Number(index)];
-    const effect = effects.elements.effect.value;
-    if (!target || !['vulnerable', 'frail', 'poison', 'block'].includes(effect)) return;
-    target[effect] = Number(effects.elements.amount.value);
-    loadDevRun(state, 'Dev Box · Combat effect applied');
-  });
-
-  const replay = document.querySelector('#dev-replay');
-  document.querySelector('#dev-copy-battle').addEventListener('click', async () => {
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    const matching = battleOpening && ui.run?.runId === battleOpening.runId && ui.run.encounter === battleOpening.encounter;
-    const state = matching ? battleOpening : ui.run;
-    if (state?.phase !== 'combat') {
-      devStatus.textContent = 'Start a battle before copying its code.';
-      return;
-    }
-    const code = encodeBattleCode(state);
-    replay.elements.code.value = code;
-    try {
-      await navigator.clipboard.writeText(code);
-      devStatus.textContent = 'Battle code copied.';
-    } catch {
-      replay.elements.code.select();
-      devStatus.textContent = 'Select and copy the battle code.';
-    }
-  });
-  replay.addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    try {
-      loadDevRun(decodeBattleCode(replay.elements.code.value.trim()), 'Dev Box · Battle replay loaded');
-    } catch (error) {
-      devStatus.textContent = error.message;
-    }
-  });
-
-  const checkpointKeys = [collectionKey, mutationCollectionKey, progressKey, cardKey, soloProgressKey, saveKey, godotSoloSaveKey];
-  document.querySelector('#dev-save-checkpoint').addEventListener('click', () => {
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    try {
-      const entries = Object.fromEntries([...checkpointKeys, dailyKey].map((key) => [key, localStorage.getItem(key)]));
-      if (ui.run && validateSavedRun(savedCheckpoint(ui.run))) {
-        if (godotAutosave) entries[godotSoloSaveKey] = JSON.stringify(ui.run);
-        else entries[saveKey] = JSON.stringify(savedCheckpoint(ui.run));
-      }
-      if (!writeStorage(localStorage, devCheckpointKey, entries)) throw new Error();
-      devStatus.textContent = 'Checkpoint saved.';
-    } catch {
-      devStatus.textContent = 'Could not save a checkpoint in this browser.';
-    }
-  });
-  document.querySelector('#dev-restore-checkpoint').addEventListener('click', () => {
-    if (!devUnlocked || ui.room || ui.reconnect) return;
-    const entries = readStorage(localStorage, devCheckpointKey, null);
-    if (!entries || !checkpointKeys.every((key) => entries[key] === null || typeof entries[key] === 'string')) {
-      devStatus.textContent = 'Create a checkpoint first.';
-      return;
-    }
-    if (!confirm('Restore this checkpoint and replace your current collection, progress, and saved runs?')) return;
-    const previous = new Map();
-    try {
-      for (const key of Object.hasOwn(entries, dailyKey) ? [...checkpointKeys, dailyKey] : checkpointKeys) {
-        previous.set(key, localStorage.getItem(key));
-        if (entries[key] === null) localStorage.removeItem(key);
-        else localStorage.setItem(key, entries[key]);
-      }
-      location.reload();
-    } catch {
-      for (const [key, value] of previous) {
+    if (!response.ok) throw new Error('Could not open Dev Box. Try again.');
+    const markup = await response.text();
+    const { mountDevControls } = await import('./dev-controls.mjs');
+    if (opening !== devOpening || !devTools.open) return;
+    devActions.innerHTML = markup;
+    let busy = false;
+    function onCommand(element, type, command) {
+      element.addEventListener(type, async (event) => {
+        event.preventDefault();
+        if (busy || !devTools.open || ui.room || ui.reconnect || ui.run?.daily) return;
+        busy = true;
         try {
-          if (value === null) localStorage.removeItem(key);
-          else localStorage.setItem(key, value);
-        } catch {}
-      }
-      devStatus.textContent = 'Could not restore the checkpoint in this browser.';
+          const status = await fetch('/dev-box/available', { cache: 'no-store' });
+          if (opening !== devOpening || !devTools.open) return;
+          if (!status.ok || !(await status.json()).authenticated) {
+            lockDevControls('Sign in to continue.');
+            return;
+          }
+          if (opening === devOpening && devTools.open && !ui.room && !ui.reconnect && !ui.run?.daily) {
+            await command(event);
+          }
+        } catch {
+          if (opening === devOpening) devStatus.textContent = 'Could not complete the Dev Box action. Try again.';
+        } finally {
+          busy = false;
+        }
+      });
     }
-  });
+    mountDevControls({
+      ui, devTools, devStatus, render, home, loadDevRun, savedCheckpoint,
+      getBattleOpening: () => battleOpening, isAutosaving: () => godotAutosave,
+      collection, variants, skinPreferences, saveMutationCollection, refreshMutationCollection,
+      backupKeys, dailyKey, onCommand,
+    });
+    devActions.querySelector('#dev-logout').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      ++devOpening;
+      try {
+        const logout = await fetch('/dev-box/logout', { method: 'POST' });
+        if (!logout.ok) throw new Error();
+        lockDevControls('Signed out of Dev Box.');
+        devLogin.elements.password.focus();
+      } catch {
+        lockDevControls('Could not confirm sign-out. Reopen Dev Box to retry.');
+      }
+    });
+    devStatus.textContent = '';
+    devActions.hidden = false;
+    devActions.querySelector('select').focus();
+  } catch (error) {
+    if (opening === devOpening) lockDevControls(error.message);
+  }
 }
+
+devTools.addEventListener('close', () => {
+  lockDevControls();
+  if (ui.run?.practiceBot) render();
+});
+devLogin.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const opening = devOpening;
+  const submit = devLogin.querySelector('button');
+  submit.disabled = true;
+  devStatus.textContent = '';
+  try {
+    const response = await fetch('/dev-box/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: devLogin.elements.password.value }),
+    });
+    if (!response.ok) throw new Error((await response.json()).message);
+    if (opening === devOpening && devTools.open) {
+      devLogin.reset();
+      await showDevControls();
+    }
+  } catch (error) {
+    if (opening === devOpening) devStatus.textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
 
 function home(mode = 'local', showSetup = mode === 'online', rematch, notice = '') {
   const leavingRun = Boolean(ui.run || ui.room?.state);
@@ -2526,6 +2347,7 @@ document.addEventListener('click', async (event) => {
     }
     devStatus.textContent = '';
     devTools.showModal();
+    showDevControls();
     control.closest('.game-menu').open = false;
     return;
   }
@@ -2859,7 +2681,7 @@ render();
 const savedRoom = readStorage(sessionStorage, roomKey, null);
 if (invite) checkInvite();
 const { saved: availableSave, corrupt: corruptSave } = savedRunStatus(localStorage);
-if (!invite && !savedRoom && !tutorial.seen() &&
+if (!directDevBox && !invite && !savedRoom && !tutorial.seen() &&
     !(godotMode && readStorage(localStorage, godotSoloSaveKey, null)) &&
     !availableSave && !corruptSave && !readStorage(localStorage, collectionKey, null)) {
   tutorial.open();
