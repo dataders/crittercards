@@ -55,6 +55,7 @@ const nativeCampaignPhases = new Set(['combat', 'route', 'camp', 'shop', 'reward
 let godotAutosave = false;
 const closeEffectHelp = createEffectHelp(game, document.querySelector('#effect-tooltip'));
 const runTools = document.querySelector('#run-tools');
+const browserSaveAndChoose = document.querySelector('[data-do="save-and-choose"]');
 const soundtrack = document.querySelector('#soundtrack');
 const musicToggle = document.querySelector('#music-toggle');
 const mutationIndex = document.querySelector('#mutation-index');
@@ -699,6 +700,7 @@ function lobby() {
     <div class="lobby-panel setup-screen">
       <h1>${ui.mode === 'online' && !room ? 'Multiplayer' : 'Choose your character'}</h1>
       ${modes}
+      ${saved && ui.mode !== 'online' ? `<div class="turn-actions">${button('Continue saved game', 'continue')}</div>` : ''}
       ${ui.mode === 'solo' ? soloGoalsPanel() : ''}
       ${ui.mode === 'online' && !room ? `
         <div class="form-row">
@@ -1700,6 +1702,9 @@ function render() {
   const godotCampaign = godotMode && state && !state.daily && !state.duel && nativeCampaignPhases.has(state.phase);
   const canUseGodot = godotBattle || godotCampaign;
   const primaryGodot = canUseGodot && !useBrowserCombatControls() && !godotLoadFailed;
+  const canSaveAndChoose = canSaveBattleAndChoose(state);
+  browserSaveAndChoose.hidden = primaryGodot || !canSaveAndChoose;
+  browserSaveAndChoose.disabled = ui.pending;
   if (primaryGodot && godotBattle) {
     const seat = combatSeat(state, ui.room);
     const turn = JSON.stringify([state.runId, combatTurn(state, seat), state.players[seat].hand]);
@@ -1739,7 +1744,11 @@ function render() {
     ? `<p class="status-line" role="status">${godotLoadSlow ? 'Godot is still loading…' : 'Loading Godot…'}</p>`
     : '';
   const fallback = loading || (canUseGodot && !primaryGodot) ? `<div class="godot-fallback">${loading}${godotLoadFailed ? retryGodot : browserControls}</div>` : '';
-  const stage = primaryGodot ? (duelTools || fallback ? `<div class="godot-shell-tools">${duelTools}${fallback}</div>` : '') :
+  const nativeSaveAndChoose = primaryGodot && canSaveAndChoose
+    ? `<div class="godot-fallback">${button('Save &amp; choose cousin', 'save-and-choose', { style: 'ghost', disabled: ui.pending })}</div>${ui.error ? messages : ''}`
+    : '';
+  const shellTools = duelTools + fallback + nativeSaveAndChoose;
+  const stage = primaryGodot ? (shellTools ? `<div class="godot-shell-tools">${shellTools}</div>` : '') :
     `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${duelTools}${fallback}${scene}</div>`;
   game.insertAdjacentHTML('afterbegin', stage);
   refreshDuelClock();
@@ -1949,6 +1958,10 @@ function dispatch(action) {
     ui.error = error.message;
   }
   render();
+}
+
+function canSaveBattleAndChoose(state) {
+  return !ui.room && state?.phase === 'combat' && !state.daily && (!state.duel || state.practiceBot);
 }
 
 function savedCheckpoint(state) {
@@ -2305,7 +2318,7 @@ function carryOverDevUnlocks() {
   });
 }
 
-function home(mode = 'local', showSetup = mode === 'online', rematch) {
+function home(mode = 'local', showSetup = mode === 'online', rematch, notice = '') {
   const leavingRun = Boolean(ui.run || ui.room?.state);
   if (leavingRun) {
     ui.picks = [rematch?.critterId ?? null, null];
@@ -2315,7 +2328,7 @@ function home(mode = 'local', showSetup = mode === 'online', rematch) {
   ui.stopWatching?.();
   godotAutosave = false;
   writeStorage(sessionStorage, roomKey, null);
-  Object.assign(ui, { room: null, reconnect: null, run: null, mode, showSetup, inviteActive: false, recruits: [], newCards: [], notice: '', error: '', savedRunOrigin: null, savedRecruitSeat: null });
+  Object.assign(ui, { room: null, reconnect: null, run: null, mode, showSetup, inviteActive: false, recruits: [], newCards: [], notice, error: '', savedRunOrigin: null, savedRecruitSeat: null });
   const url = new URL(location.href);
   url.searchParams.delete('room');
   history.replaceState(null, '', url);
@@ -2530,7 +2543,9 @@ document.addEventListener('click', async (event) => {
       }
     });
   }
-  if (action === 'save') {
+  if (action === 'save' || action === 'save-and-choose') {
+    const choosing = action === 'save-and-choose';
+    if (choosing && (ui.pending || !canSaveBattleAndChoose(state))) return;
     const checkpoint = savedCheckpoint(state);
     if (!validateSavedRun(checkpoint)) {
       ui.error = 'The game cannot be saved at this point. Your previous save is still available.';
@@ -2539,6 +2554,11 @@ document.addEventListener('click', async (event) => {
     }
     try {
       localStorage.setItem(saveKey, JSON.stringify(checkpoint));
+      if (choosing) {
+        home(state.players.length === 1 || state.practiceBot ? 'solo' : 'local', true, undefined, 'Battle saved.');
+        game.querySelector('.setup-screen [data-do="continue"]')?.focus({ preventScroll: true });
+        return;
+      }
       ui.notice = 'Game saved. Open it with Continue saved game.';
       const menu = control.closest('.game-menu');
       if (menu) {
