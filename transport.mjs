@@ -158,9 +158,8 @@ export async function findPublicMatch({ duel = false } = {}) {
   return connect(await request('/api/matchmaking', { method: 'POST', data: { duel } }));
 }
 
-export function dailyLeaderboard(code, score) {
-  const path = '/api/daily-boards' + (code ? '/' + encodeURIComponent(code) : '');
-  return request(path, !code || score ? { method: 'POST', data: score ?? {} } : {});
+export function dailyLeaderboard(score) {
+  return request('/api/daily-leaderboard', score ? { method: 'POST', data: score } : {});
 }
 
 export async function joinRoom(code, critterId) {

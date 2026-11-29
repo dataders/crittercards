@@ -68,10 +68,8 @@ const favorites = readStorage(localStorage, favoritesKey, {});
 const favoriteFighters = new Set(favorites.fighters ?? []);
 const favoriteSkins = new Map(Object.entries(favorites.skins ?? {}));
 const dailyBoardDialog = document.querySelector('#daily-board');
-const dailyBoardJoin = document.querySelector('#daily-board-join');
 const dailyBoardScore = document.querySelector('#daily-board-score');
 const dailyBoardStatus = document.querySelector('#daily-board-status');
-let dailyBoardCode = readStorage(localStorage, dailyBoardKey, {}).code ?? '';
 const duplicatePrice = 5;
 setInterval(refreshDuelClock, 250);
 let battleOpening;
@@ -962,11 +960,7 @@ function dailySummary(state) {
 }
 
 function renderDailyBoard(board) {
-  dailyBoardCode = board.code;
-  const saved = readStorage(localStorage, dailyBoardKey, {});
-  writeStorage(localStorage, dailyBoardKey, { ...saved, code: board.code });
-  dailyBoardJoin.elements.code.value = board.code;
-  dailyBoardStatus.textContent = `Friend code ${board.code} · ${board.day} UTC`;
+  dailyBoardStatus.textContent = `Game-wide leaderboard · ${board.day} UTC`;
   document.querySelector('#daily-board-scores').innerHTML = board.entries.length
     ? board.entries.map(({ name, levels }) => `<li>${escape(name)} · ${levels} levels cleared</li>`).join('')
     : '<li>No scores posted today.</li>';
@@ -974,33 +968,21 @@ function renderDailyBoard(board) {
   dailyBoardScore.hidden = run?.daily !== board.day || !['victory', 'defeat'].includes(run.phase);
 }
 
-async function loadDailyBoard(code, score) {
+async function loadDailyBoard(score) {
   dailyBoardStatus.textContent = 'Loading leaderboard…';
   dailyBoardScore.hidden = true;
   try {
-    renderDailyBoard(await dailyLeaderboard(code, score));
+    renderDailyBoard(await dailyLeaderboard(score));
   } catch (error) {
     dailyBoardStatus.textContent = error.message;
     document.querySelector('#daily-board-scores').replaceChildren();
   }
 }
 
-dailyBoardJoin.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const code = dailyBoardJoin.elements.code.value.trim().toUpperCase();
-  if (!/^[A-Z2-9]{10}$/.test(code)) {
-    dailyBoardStatus.textContent = 'Enter the 10-character friend code.';
-    return;
-  }
-  loadDailyBoard(code);
-});
-
-document.querySelector('#daily-board-create').addEventListener('click', () => loadDailyBoard());
-
 dailyBoardScore.addEventListener('submit', (event) => {
   event.preventDefault();
   const run = readStorage(localStorage, dailyKey, null);
-  if (!dailyBoardCode || !run || !['victory', 'defeat'].includes(run.phase)) return;
+  if (!run || !['victory', 'defeat'].includes(run.phase)) return;
   const saved = readStorage(localStorage, dailyBoardKey, {});
   const member = saved.member ?? crypto.randomUUID();
   const name = dailyBoardScore.elements.name.value.trim();
@@ -1008,8 +990,8 @@ dailyBoardScore.addEventListener('submit', (event) => {
     dailyBoardStatus.textContent = 'Enter a display name.';
     return;
   }
-  writeStorage(localStorage, dailyBoardKey, { ...saved, member, name });
-  loadDailyBoard(dailyBoardCode, {
+  writeStorage(localStorage, dailyBoardKey, { member, name });
+  loadDailyBoard({
     date: run.daily, name, member, levels: run.phase === 'victory' ? TRAIL.length : run.encounter,
   });
 });
@@ -2106,9 +2088,8 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'daily-board') {
     dailyBoardDialog.showModal();
-    dailyBoardJoin.elements.code.value = dailyBoardCode;
     dailyBoardScore.elements.name.value = readStorage(localStorage, dailyBoardKey, {}).name ?? '';
-    if (dailyBoardCode) loadDailyBoard(dailyBoardCode);
+    loadDailyBoard();
     return;
   }
   if (action === 'share-daily' && state?.daily) {
