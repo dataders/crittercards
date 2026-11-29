@@ -92,6 +92,19 @@ export function savedRunStatus(storage) {
   }
 }
 
+export function discardManualSave(storage, confirmDiscard) {
+  try {
+    const original = storage.getItem(saveKey);
+    if (!validateSavedRun(JSON.parse(original))) return 'unavailable';
+    if (!confirmDiscard()) return 'cancelled';
+    if (storage.getItem(saveKey) !== original) return 'changed';
+    storage.removeItem(saveKey);
+    return 'discarded';
+  } catch {
+    return 'failed';
+  }
+}
+
 export function godotSoloSaveStatus(storage) {
   try {
     const raw = storage.getItem(godotSoloSaveKey);
