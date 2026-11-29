@@ -130,7 +130,7 @@ export function createTutorial({ storageKey, returnFocus, godot = false }) {
           </div>
         </section>
       </div>
-      <div class="tutorial-actions"><button type="button" class="button button-ghost" data-do="tutorial-close">Skip tutorial</button><button type="button" class="button button-secondary" data-do="tutorial-back">Back</button><button type="button" class="button button-primary" data-do="tutorial-next">Next</button></div>
+      <div class="tutorial-actions"><button type="button" class="button button-ghost" data-do="tutorial-close">Skip tutorial</button><button type="button" class="button button-secondary" data-do="combat-lesson">Try combat practice</button><button type="button" class="button button-secondary" data-do="tutorial-back">Back</button><button type="button" class="button button-primary" data-do="tutorial-next">Next</button></div>
     </div>
   </dialog>
   <dialog id="tutorial-picture" aria-labelledby="tutorial-picture-title">

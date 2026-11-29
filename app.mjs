@@ -14,7 +14,7 @@ import { createAudioController } from './audio.mjs';
 import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, readStorage, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, progress, purse, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
-import { createRoom, dailyLeaderboard, findPublicMatch, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom } from './transport.mjs';
+import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
 
 const game = document.querySelector('#game');
 const godotMode = location.pathname !== '/classic';
@@ -28,7 +28,12 @@ fetch('/dev-box/available', { cache: 'no-store' }).then((response) => {
   if (devAvailable) document.querySelector('#open-dev-box').hidden = false;
 }).catch(() => {});
 const godotFrame = document.querySelector('#godot-battle');
-let godotControls = false;
+const compactCombat = matchMedia('(max-width: 38rem), (pointer: coarse) and (max-height: 32rem)');
+let combatControlPreference;
+function useBrowserCombatControls() {
+  return combatControlPreference ?? compactCombat.matches;
+}
+compactCombat.addEventListener('change', () => render());
 let godotDelivery;
 let godotLoadTimer;
 let godotLoadFailed = false;
@@ -94,13 +99,13 @@ const areaScenes = [
 const starterIds = [...Object.keys(COUSINS), ...Object.keys(CRITTER_UNLOCKS).filter((id) => CRITTER_UNLOCKS[id].kind === 'starter')];
 const { startMusic, syncSoundtrack, toggle: toggleMusic, pause: pauseMusic } = createAudioController(soundtrack, musicToggle, localStorage);
 
-function openShare(roomCode) {
+function openShare(roomCode, duel = false) {
   const url = new URL(location.href);
   url.search = '';
   url.hash = '';
   if (roomCode) url.searchParams.set('room', roomCode);
   const title = 'Crittercards · The Hollow Trail';
-  const text = roomCode ? 'Join my Crittercards room.' : 'Play Crittercards with me.';
+  const text = roomCode ? duel ? 'Join my Crittercards 1v1.' : 'Join my Crittercards co-op room.' : 'Play Crittercards with me.';
   shareData = { title, text, url: url.href };
   document.querySelector('#share-title').textContent = roomCode ? 'Share invite' : 'Share game';
   document.querySelector('#share-email').href =
@@ -110,6 +115,151 @@ function openShare(roomCode) {
   shareStatus.textContent = '';
   shareDialog.showModal();
 }
+
+const lessonDialog = document.querySelector('#combat-lesson');
+const lessonStage = document.querySelector('#combat-lesson-stage');
+let lesson;
+let lessonStep;
+const lessonPrompts = [
+  'Play Claw Strike. An attack needs a target.',
+  'Choose Ironhide to land your attack.',
+  'Play Hold Fast to gain Block before the rival acts.',
+  'Look at Ironhide’s next move. Is it an attack or Block?',
+  'End your turn and watch your Block absorb the attack.',
+];
+
+function renderCombatLesson(message = '') {
+  const [rival] = lesson.enemies;
+  const player = lesson.players[0];
+  const actions = [
+    button('Claw Strike · 1 Energy', 'strike', { style: 'primary' }),
+    button('Attack Ironhide', 'target', { style: 'primary' }),
+    button('Hold Fast · 1 Energy', 'guard', { style: 'primary' }),
+    button('Attack', 'attack-intent') + button('Block', 'block-intent'),
+    button('End turn', 'end', { style: 'primary' }),
+  ];
+  lessonStage.innerHTML = `
+    <p role="status">${escape(message || lessonPrompts[lessonStep] || 'Practice complete. You attacked, blocked, and read the rival’s next move.')}</p>
+    <dl class="lesson-vitals"><div><dt>Ember</dt><dd>${player.hp}/${player.maxHp} HP · ${player.block} Block · ${player.energy} Energy</dd></div>
+      <div><dt>Ironhide</dt><dd>${rival.hp}/${rival.maxHp} HP</dd>
+      <dd>Next move · ${escape(intentLabel(rival.intent, rival, lesson, true))}</dd></div></dl>
+    <div class="turn-actions">${actions[lessonStep] ?? button('Play single player', 'solo', { style: 'primary' })}</div>`;
+}
+
+function openCombatLesson() {
+  lesson = applyAction(createRun(['fox'], 42), { type: 'route', player: 0, routeId: 'steady' });
+  lesson.players[0].hand = ['strike', 'guard'];
+  lesson.enemies.splice(1);
+  Object.assign(lesson.enemies[0], { mutation: undefined, intent: { type: 'attack', amount: 5, target: 0 } });
+  lessonStep = 0;
+  renderCombatLesson();
+  lessonDialog.showModal();
+}
+
+lessonStage.addEventListener('click', (event) => {
+  const action = event.target.closest('button')?.dataset.do;
+  if (!action) return;
+  event.stopPropagation();
+  if (action === 'solo') {
+    lessonDialog.close();
+    if (!ui.room && !ui.run) home('solo', true);
+    return;
+  }
+  if (action === 'block-intent') {
+    renderCombatLesson('Look for Attack in the next move. Hold Fast gives you Block against it.');
+  } else {
+    if (action === 'target' || action === 'guard') {
+      lesson = applyAction(lesson, { type: 'play', player: 0, cardIndex: 0, ...(action === 'target' ? { target: 0 } : {}) });
+    } else if (action === 'end') {
+      lesson = applyAction(lesson, { type: 'endTurn', player: 0 });
+    }
+    lessonStep += 1;
+    renderCombatLesson();
+  }
+  lessonStage.querySelector('button')?.focus();
+});
+
+const friendsDialog = document.querySelector('#friends');
+const friendsCreate = document.querySelector('#friends-create');
+const friendsRequest = document.querySelector('#friends-request');
+const friendsPanel = document.querySelector('#friends-panel');
+const friendsLists = document.querySelector('#friends-lists');
+const friendsStatus = document.querySelector('#friends-status');
+const friendKey = 'crittercards.friend-profile.v1';
+let friendTicket = readStorage(localStorage, friendKey, null);
+let friendsBusy = false;
+
+function showFriendProfile(profile) {
+  friendsCreate.hidden = false;
+  friendsPanel.hidden = !profile;
+  if (!profile) return;
+  friendsCreate.hidden = true;
+  document.querySelector('#friend-code').textContent = profile.code;
+  friendsLists.innerHTML = [
+    ['Incoming requests', profile.incoming, ['accept', 'decline']],
+    ['Sent requests', profile.outgoing, ['cancel']],
+    ['Friends', profile.friends, []],
+  ].map(([label, people, actions]) => `<section class="friend-list"><h3>${label}</h3>
+    ${people.length ? `<ul>${people.map(({ name, code }) => `<li><span>${escape(name)} · ${escape(code)}</span>
+      ${actions.map((action) => button(action[0].toUpperCase() + action.slice(1), action, { data: `data-friend-code="${escape(code)}" aria-label="${action} request for ${escape(name)}"` })).join('')}</li>`).join('')}</ul>` : '<p>None yet.</p>'}</section>`).join('');
+}
+
+async function updateFriends(operation, message = '') {
+  if (friendsBusy) return;
+  friendsBusy = true;
+  const controls = friendsDialog.querySelectorAll('button:not([formmethod])');
+  for (const control of controls) {
+    if (control.closest('form')?.method !== 'dialog') control.disabled = true;
+  }
+  try {
+    showFriendProfile(await operation());
+    friendsStatus.textContent = message;
+  } catch (error) {
+    if (error.status === 404) {
+      showFriendProfile(null);
+      friendTicket = null;
+      writeStorage(localStorage, friendKey, null);
+    }
+    friendsStatus.textContent = error.message;
+  } finally {
+    friendsBusy = false;
+    for (const control of controls) control.disabled = false;
+  }
+}
+
+friendsCreate.addEventListener('submit', (event) => {
+  event.preventDefault();
+  updateFriends(async () => {
+    friendTicket = await createFriendProfile(friendsCreate.elements.name.value.trim());
+    writeStorage(localStorage, friendKey, friendTicket);
+    return friendProfile(friendTicket);
+  }, 'Your friend profile is ready.');
+});
+friendsRequest.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const target = friendsRequest.elements.code.value.trim().toUpperCase();
+  updateFriends(async () => {
+    const profile = await friendProfile(friendTicket, { action: 'request', target });
+    friendsRequest.reset();
+    return profile;
+  }, 'Friend request sent.');
+});
+friendsLists.addEventListener('click', (event) => {
+  const control = event.target.closest('[data-friend-code]');
+  if (!control) return;
+  event.stopPropagation();
+  updateFriends(() => friendProfile(friendTicket, { action: control.dataset.do, target: control.dataset.friendCode }));
+});
+document.querySelector('#friends-refresh').addEventListener('click', () => updateFriends(() => friendProfile(friendTicket)));
+document.querySelector('#copy-friend-code').addEventListener('click', async () => {
+  if (!friendTicket) return;
+  try {
+    await navigator.clipboard.writeText(friendTicket.code);
+    friendsStatus.textContent = 'Friend code copied.';
+  } catch {
+    friendsStatus.textContent = `Your friend code is ${friendTicket.code}.`;
+  }
+});
 
 shareApps.addEventListener('click', async () => {
   const data = shareData;
@@ -207,6 +357,8 @@ const ui = {
   error: '',
   notice: '',
   joinCode: invite,
+  inviteActive: Boolean(invite),
+  inviteDetails: null,
   savedRunOrigin: null,
   savedRecruitSeat: null,
 };
@@ -423,6 +575,18 @@ function soloGoalsPanel() {
 
 function lobby() {
   const room = ui.room;
+  if (!room && ui.inviteActive) {
+    const details = ui.inviteDetails;
+    const title = details ? details.duel ? 'Join 1v1' : 'Join co-op' : 'Room invite';
+    return `<section class="lobby-panel invite-panel">
+      <h1>${title}</h1>
+      <p>Room <strong class="room-code">${escape(invite)}</strong></p>
+      ${!details ? '<p role="status">Checking the room…</p>' : details.error || details.full
+        ? `<p role="status">${escape(details.error ?? 'This room is full. Ask your friend for a new invite.')}</p>${details.retry ? button('Check again', 'check-invite') : ''}`
+        : `<p>Join your friend, then choose a fighter.</p>${button(title, 'join-invite', { style: 'primary', disabled: ui.pending })}`}
+      ${button('Use another room code', 'manual-room')}
+    </section>`;
+  }
   if (room?.waitingForHost) return `<section class="lobby-panel">
     <h1>Opponent found</h1><p>Your opponent is playing a bot. They can accept now or finish their duel first.</p>
     ${button('Leave queue', 'leave-bot-wait', { disabled: ui.pending })}
@@ -448,7 +612,11 @@ function lobby() {
       autosave.saved ? button('Continue Godot autosave', 'continue-autosave', { style: saved ? 'secondary' : 'primary' }) :
         autosave.corrupt ? `<div class="save-panel"><p>This Godot autosave could not be loaded.</p>${button('Clear Godot autosave', 'clear-autosave')}</div>` : '',
     ].join(''),
-    modes,
+    modes: modes + `<div class="turn-actions title-quick-links">
+      ${button('Combat practice', 'combat-lesson')}
+      ${button('What’s new', 'whats-new')}
+      ${button('Friends', 'friends')}
+    </div>`,
   }) + soloGoalsPanel();
   const picks = room ? room.picks : ui.picks;
   const seat = room?.seat ?? ui.pickSeat;
@@ -503,6 +671,17 @@ function lobby() {
         </section>
       ` : ''}
     </div>`;
+}
+
+async function checkInvite() {
+  try {
+    ui.inviteDetails = await roomInvite(invite);
+  } catch (error) {
+    ui.inviteDetails = isTerminalRoomError(error)
+      ? { error: 'This invite expired or is no longer available. Ask your friend for a new link.' }
+      : { error: 'Could not check this invite. Try again.', retry: true };
+  }
+  if (ui.inviteActive && !ui.room) render();
 }
 
 function trailMap(state) {
@@ -1270,13 +1449,13 @@ function godotBattleTools(state) {
       'aim-godot-target', { data: `data-index="${target}"` });
   }).join('');
   return `<div class="godot-battle-tools">
-    ${button(godotControls ? 'Use Godot combat' : 'Use browser combat controls', 'toggle-godot-controls')}
+    ${button(useBrowserCombatControls() ? 'Use Godot combat' : 'Use browser combat controls', 'toggle-godot-controls')}
     ${godotLoadFailed ? button('Retry Godot combat', 'retry-godot') : ''}
-    ${!godotControls && !godotLoadFailed ? `<span role="status">${!godotDelivery ? 'Loading Godot combat…' :
+    ${!useBrowserCombatControls() && !godotLoadFailed ? `<span role="status">${!godotDelivery ? 'Loading Godot combat…' :
       `${escape(playerName(seat))} · ${escape(CRITTERS[player.critterId].name)} · ${player.hp}/${player.maxHp} HP${canTakeTurn(state, seat) ? '' : ' · Waiting'}`}</span>
       ${partner && !state.duel ? `<span>${escape(playerName(1 - seat))} · ${escape(CRITTERS[partner.critterId].name)} · ${partner.hp}/${partner.maxHp} HP${partner.hp <= 0 ? ' · Knocked out' : state.endedTurns?.[1 - seat] ? ' · Turn ended' : ''}</span>` : ''}
       ${godotAim !== null ? `<div class="godot-aim-tools" aria-label="Choose a rival">${aimChoices}${button('Cancel aim', 'cancel-godot-aim')}</div>` : ''}` : ''}
-  </div>${!godotControls && !godotLoadFailed ? rivals + godotBattleLog(state) : ''}`;
+  </div>${!useBrowserCombatControls() && !godotLoadFailed ? rivals + godotBattleLog(state) : ''}`;
 }
 
 if (godotMode) window.crittercardsGodot = {
@@ -1370,7 +1549,7 @@ function render() {
   const focus = previous?.dataset.do ? ['do', 'seat', 'id', 'index'].map((key) => previous.dataset[key]) : null;
   const state = ui.room ? ui.room.state : ui.run;
   const godotBattle = godotMode && state?.phase === 'combat';
-  const primaryGodot = godotBattle && !godotControls && !godotLoadFailed;
+  const primaryGodot = godotBattle && !useBrowserCombatControls() && !godotLoadFailed;
   if (primaryGodot) {
     const seat = combatSeat(state, ui.room);
     const turn = JSON.stringify([state.runId, combatTurn(state, seat), state.players[seat].hand]);
@@ -1491,6 +1670,7 @@ function acceptState(state, previous) {
 function attachRoom(room) {
   ui.stopWatching?.();
   ui.room = room;
+  ui.inviteActive = false;
   ui.reconnect = null;
   ui.mode = 'online';
   ui.savedRunOrigin = null;
@@ -1911,7 +2091,7 @@ function home(mode = 'local', showSetup = mode === 'online', rematch) {
   ui.stopWatching?.();
   godotAutosave = false;
   writeStorage(sessionStorage, roomKey, null);
-  Object.assign(ui, { room: null, reconnect: null, run: null, mode, showSetup, recruits: [], newCards: [], notice: '', error: '', savedRunOrigin: null, savedRecruitSeat: null });
+  Object.assign(ui, { room: null, reconnect: null, run: null, mode, showSetup, inviteActive: false, recruits: [], newCards: [], notice: '', error: '', savedRunOrigin: null, savedRecruitSeat: null });
   const url = new URL(location.href);
   url.searchParams.delete('room');
   history.replaceState(null, '', url);
@@ -2013,8 +2193,38 @@ document.addEventListener('click', async (event) => {
   if (action === 'companion-strike' || action === 'play') return playCombatMove(control);
   if (state && game.contains(control)) startMusic(state);
   if (action === 'share-game') { openShare(); return; }
-  if (action === 'invite' && ui.room) { openShare(ui.room.code); return; }
+  if (action === 'invite' && ui.room) { openShare(ui.room.code, ui.room.duel); return; }
   if (action === 'rules') { tutorial.open(); return; }
+  if (action === 'combat-lesson') {
+    document.querySelector('#rules[open]')?.close();
+    openCombatLesson();
+    return;
+  }
+  if (action === 'whats-new') { document.querySelector('#whats-new').showModal(); return; }
+  if (action === 'friends') {
+    friendsStatus.textContent = '';
+    friendsDialog.showModal();
+    if (friendTicket) updateFriends(() => friendProfile(friendTicket));
+    return;
+  }
+  if (action === 'check-invite' && ui.inviteActive) {
+    ui.inviteDetails = null;
+    render();
+    return checkInvite();
+  }
+  if (action === 'manual-room' && ui.inviteActive) {
+    ui.joinCode = '';
+    return home('online', true);
+  }
+  if (action === 'join-invite' && ui.inviteActive) {
+    return runRemote(async () => {
+      try { attachRoom(await joinRoom(invite)); }
+      catch (error) {
+        if (isTerminalRoomError(error) || error.status === 409) await checkInvite();
+        else throw error;
+      }
+    });
+  }
   if (action === 'dev-tools' && devAvailable) {
     if (ui.room || ui.reconnect || state?.daily) {
       ui.error = state?.daily ? 'Return to the title before opening Dev Box.' : 'Leave the online room before opening Dev Box.';
@@ -2029,10 +2239,10 @@ document.addEventListener('click', async (event) => {
   if (action === 'aim-godot-target' && godotMode) return window.crittercardsGodot.input('target', index);
   if (action === 'toggle-godot-controls' || action === 'retry-godot' || action === 'cancel-godot-aim') {
     godotAim = null;
-    if (action === 'toggle-godot-controls') godotControls = !godotControls;
+    if (action === 'toggle-godot-controls') combatControlPreference = !useBrowserCombatControls();
     if (action === 'retry-godot') {
       godotLoadFailed = false;
-      godotControls = false;
+      combatControlPreference = false;
       godotDelivery = undefined;
       godotFrame.removeAttribute('src');
     }
@@ -2302,6 +2512,7 @@ game.addEventListener('error', (event) => {
 
 render();
 const savedRoom = readStorage(sessionStorage, roomKey, null);
+if (invite) checkInvite();
 const { saved: availableSave, corrupt: corruptSave } = savedRunStatus(localStorage);
 if (!invite && !savedRoom && !tutorial.seen() &&
     !(godotMode && readStorage(localStorage, godotSoloSaveKey, null)) &&

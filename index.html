@@ -38,6 +38,8 @@
         <button class="button button-secondary" type="button" data-do="share-game">Share game</button>
         <button class="button button-ghost" type="button" data-do="mutation-index" aria-haspopup="dialog">Mutation index</button>
         <button class="button button-ghost" type="button" data-do="rules">How to play</button>
+        <button class="button button-ghost" type="button" data-do="combat-lesson">Combat practice</button>
+        <button class="button button-ghost" type="button" data-do="friends">Friends</button>
         <button class="button button-ghost" id="open-dev-box" type="button" data-do="dev-tools" aria-haspopup="dialog" hidden>Dev Box</button>
         </div>
       </details>
@@ -110,6 +112,42 @@
       </details>
       </div>
       <p id="dev-tools-status" role="status"></p>
+    </section>
+  </dialog>
+  <dialog id="friends" aria-labelledby="friends-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="friends-title">Friends</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <form id="friends-create" class="form-row">
+        <label class="field">Display name <input name="name" maxlength="24" required></label>
+        <button class="button button-primary">Create friend profile</button>
+      </form>
+      <div id="friends-panel" hidden>
+        <p>Share your friend code <strong id="friend-code"></strong> <button type="button" id="copy-friend-code" class="button button-secondary">Copy</button></p>
+        <form id="friends-request" class="form-row">
+          <label class="field">Their friend code <input name="code" maxlength="8" autocomplete="off" required></label>
+          <button class="button button-primary">Send friend request</button>
+        </form>
+        <div id="friends-lists"></div>
+        <button type="button" id="friends-refresh" class="button button-secondary">Refresh friends</button>
+      </div>
+      <p id="friends-status" role="status"></p>
+    </section>
+  </dialog>
+  <dialog id="whats-new" aria-labelledby="whats-new-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="whats-new-title">What’s new</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <ul class="whats-new-list">
+        <li><strong>Daily Challenge.</strong> Try the same run as everyone else and beat your personal best.</li>
+        <li><strong>Bot matches.</strong> In either public queue, choose Play with a bot. Public 1v1 keeps looking for a human while you play.</li>
+        <li><strong>Best of 3.</strong> The host can select it in a friend duel room before combat.</li>
+        <li><strong>Friends.</strong> Swap friend codes and accept requests from the Friends panel.</li>
+      </ul>
+    </section>
+  </dialog>
+  <dialog id="combat-lesson" aria-labelledby="combat-lesson-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="combat-lesson-title">Combat practice</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <div id="combat-lesson-stage"></div>
     </section>
   </dialog>
   <dialog id="daily-board" aria-labelledby="daily-board-title">
