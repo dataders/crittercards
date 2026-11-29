@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
@@ -6,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGunzip, gzipSync, gunzipSync } from 'node:zlib';
 
-import { advanceDuelFlip, applyAction, botAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor, TRAIL } from './game.mjs';
+import { advanceDuelFlip, applyAction, botAction, createDuel, createRun, duelOpponent, replayDailyResult, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
 
 const roomLifetime = 6 * 60 * 60 * 1000;
 const publicWaitLifetime = 45 * 1000;
@@ -56,18 +57,18 @@ function sendJson(response, status, data, headers = {}) {
   response.end(JSON.stringify(data));
 }
 
-async function readJson(request) {
+async function readJson(request, limit = jsonLimit) {
   if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
     throw new RequestError(415, 'Send a JSON request.');
   }
 
-  if (Number(request.headers['content-length']) > jsonLimit) throw new RequestError(413, 'Request is too large.');
+  if (Number(request.headers['content-length']) > limit) throw new RequestError(413, 'Request is too large.');
   const chunks = [];
   let bytes = 0;
   // Leave the socket open long enough to send the 413 response, then close it.
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length;
-    if (bytes > jsonLimit) throw new RequestError(413, 'Request is too large.');
+    if (bytes > limit) throw new RequestError(413, 'Request is too large.');
     chunks.push(chunk);
   }
 
@@ -150,6 +151,7 @@ function snapshot(room, seat) {
   const state = room.duel && room.state ? {
     ...room.state,
     seed: undefined,
+    duelStats: room.state.phase === 'duelResult' ? room.state.duelStats : undefined,
     enemies: [duelOpponent(room.state, seat)],
     players: room.state.players.map((player, index) => index === seat ? player : {
       ...player, hand: [], deck: [], drawPile: [], discardPile: [],
@@ -429,32 +431,53 @@ function advanceDuelClock(room, now) {
   room.updatedAt = now;
 }
 
+function loadDailyBoard(file) {
+  if (file) {
+    try {
+      const { day, entries } = JSON.parse(readFileSync(file, 'utf8'));
+      return { day, entries: new Map(entries), file };
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return { day: null, entries: new Map(), file };
+}
+
 async function handleDailyBoard(board, request, response) {
+  const submission = request.method === 'POST' ? await readJson(request, 384 * 1024) : null;
   const day = new Date().toISOString().slice(0, 10);
   if (board.day !== day) {
     board.day = day;
     board.entries.clear();
   }
   if (request.method === 'POST') {
-    const { date, name, levels, member } = await readJson(request);
+    const { date, name, actions, member } = submission;
     if (date !== day || typeof name !== 'string' || !name.trim() || name.trim().length > 24 ||
-        !Number.isInteger(levels) || levels < 0 || levels > TRAIL.length ||
         typeof member !== 'string' || !/^[\da-f-]{36}$/i.test(member)) {
       throw new RequestError(400, 'Enter a name and submit a score from today’s challenge.');
     }
+    let levels;
+    try { levels = replayDailyResult(date, actions); }
+    catch { throw new RequestError(400, 'This daily result could not be verified. Finish a new daily run and try again.'); }
     const previous = board.entries.get(member);
-    board.entries.set(member, { name: name.trim(), levels: Math.max(levels, previous?.levels ?? 0) });
+    const entries = new Map(board.entries).set(member, { name: name.trim(), levels: Math.max(levels, previous?.levels ?? 0) });
+    const ranked = [...entries].sort(([, a], [, b]) => b.levels - a.levels || a.name.localeCompare(b.name)).slice(0, 1000);
+    if (board.file) {
+      const temp = board.file + '.tmp';
+      writeFileSync(temp, JSON.stringify({ day, entries: ranked }), { mode: 0o600 });
+      renameSync(temp, board.file);
+    }
+    board.entries = new Map(ranked);
   } else if (request.method !== 'GET') {
     throw new RequestError(405, 'Method not allowed.');
   }
   const ranked = [...board.entries].sort(([, a], [, b]) => b.levels - a.levels || a.name.localeCompare(b.name));
-  if (ranked.length > 1000) board.entries.delete(ranked.at(-1)[0]);
   sendJson(response, 200, { day, entries: ranked.slice(0, 100).map(([, entry]) => entry) });
 }
 
 async function serveStatic(request, response, pathname) {
   const download = pathname === hourSoundtrackDownload;
-  const landing = { '/': '/index.html', '/godot': '/index.html', '/godot-preview/': '/godot-preview/index.html' };
+  const landing = { '/': '/index.html', '/godot': '/index.html', '/classic': '/index.html', '/godot-preview/': '/godot-preview/index.html' };
   const path = download ? `/assets/${hourSoundtrackFile}` : landing[pathname] ?? pathname;
   if (!['GET', 'HEAD'].includes(request.method) || (!staticFiles.has(path) && !assetPath.test(path))) {
     throw new RequestError(404, 'Page not found.');
@@ -533,9 +556,9 @@ async function serveStatic(request, response, pathname) {
   }
 }
 
-export function createGameServer() {
+export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LEADERBOARD_FILE } = {}) {
   const rooms = new Map();
-  const dailyBoard = { day: null, entries: new Map() };
+  const dailyBoard = loadDailyBoard(leaderboardFile);
   const devPassword = process.env.CRITTERCARDS_DEV_PASSWORD;
   const onRender = process.env.RENDER === 'true';
   const renderHostname = process.env.RENDER_EXTERNAL_HOSTNAME;

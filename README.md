@@ -31,7 +31,9 @@ Each rival has one mutation roll. Gold appears 1 in 30, Diamond 1 in 50, Rainbow
 
 Everyone starts with 15 cards. Twelve are shared, including Claw Strike, Hold Fast, and Stand Together. Three slots are specific to the character, including two copies of most signatures or one Secret Star and two specialty cards for Tito. Each character draws five cards per round, with extra draws from Keen Senses. The library has twenty unlocked cards and nine earned from rival encounters. An energy card joins the draft options after every fourth level.
 
-Try the [Godot preview](/godot) for a second combat interface using the same game rules and co-op rooms. See the [Godot setup and build notes](spikes/godot-card-framework/README.md).
+The [main game](/) uses Godot combat. [Classic combat](/classic) uses the same saves and co-op rooms. See the [Godot setup and build notes](spikes/godot-card-framework/README.md).
+
+The daily leaderboard verifies each result by replaying its actions. Set `CRITTERCARDS_LEADERBOARD_FILE` to a file in an existing writable persistent directory to keep scores across restarts. On Render, use a path on a mounted persistent disk, such as `/var/data/crittercards-leaderboard.json`.
 
 
 Solo trail goals track your personal best, clearing Act I, three trial wins in a single run, and a full clear. Progress stays in your browser. A solo animal can aim its own special move once per round for free. After a solo run, **Run again with this team** returns you to setup with the familiar and companion preselected. The next run uses a fresh seed.
