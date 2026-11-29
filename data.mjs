@@ -999,6 +999,10 @@ export function isEliteRoute(route) {
   return ['Hard', 'Boss', 'Hard boss'].includes(route.difficulty);
 }
 
+export function hasMysteryRoute(encounter) {
+  return encounter >= 0 && encounter < TRAIL.length && !CAMPS.includes(encounter);
+}
+
 export const SKIP_FIGHT_ROUTE = 'skip-fight';
 
 export function getEncounter(state) {

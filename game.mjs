@@ -2,7 +2,7 @@ import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, matchup, FRAIL_BLOCK_LOSS, POTIONS, POTION_LIMIT, potionPrice, BUILD_PATHS, isEliteRoute, CAMP_HEAL_PERCENT,
   MUTATIONS, MUTATION_SLOTS, mutationForSlot, recruitKey, MYSTERY_CARDS,
   COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition, DAILY_LEVELS,
-  FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, SKIP_FIGHT_ROUTE,
+  FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, hasMysteryRoute, SKIP_FIGHT_ROUTE,
   rivalHealth, briarHealer, BASE_CARDS, BASIC_CARDS, ENERGY_CARDS, STARTER_DECK, STARTING_DECK_SIZE, MIN_STARTING_ONE_COST, MAX_STARTING_COPIES,
   MIN_RUN_DECK_SIZE, CARD_UNLOCKS, MARK_DAMAGE, describeCard, deckLibrary, startingLibraryFor,
 } from './data.mjs';
@@ -1118,7 +1118,10 @@ function chooseRoute(state, { player, routeId }) {
     state.phase = 'camp';
     return;
   }
-  if (routeId === 'mystery') return revealMystery(state);
+  if (routeId === 'mystery') {
+    if (!hasMysteryRoute(state.encounter)) throw new Error('Mystery routes are unavailable on campfire levels.');
+    return revealMystery(state);
+  }
   if (routeId === 'mystery-ambush' || !TRAIL[state.encounter].some((route) => route.id === routeId)) throw new Error('Choose an available route.');
   state.path[state.encounter] = routeId;
   beginEncounter(state);
