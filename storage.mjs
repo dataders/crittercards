@@ -1,4 +1,4 @@
-import { CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, HARD_PERKS, LEVEL_PERKS, MERCHANTS, TRAIL, MUTATIONS, parseRecruitKey, POTIONS, POTION_LIMIT, MYSTERY_CARDS, SKIP_FIGHT_ROUTE, trailPosition } from './data.mjs';
+import { CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, DAILY_LEVELS, HARD_PERKS, LEVEL_PERKS, MERCHANTS, TRAIL, MUTATIONS, parseRecruitKey, POTIONS, POTION_LIMIT, MYSTERY_CARDS, SKIP_FIGHT_ROUTE, trailPosition } from './data.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -17,6 +17,53 @@ const targetedIntents = new Set(['attack', 'frailAttack', 'crownCurse']);
 
 export const saveKey = 'crittercards.save.v1';
 export const godotSoloSaveKey = 'crittercards.godot-solo.v1';
+export const backupLimit = 1024 * 1024;
+
+const backupSchema = {
+  collection: (value) => isList(value, isCritter),
+  mutations: (value) => isRecord(value) && isList(value.variants, (key) => Boolean(parseRecruitKey(key)?.mutation)) &&
+    isRecord(value.equipped) && Object.entries(value.equipped).every(([id, skin]) => isCritter(id) && (skin === 'standard' || isMutation(skin))) &&
+    (value.credits === undefined || isCount(value.credits)) &&
+    (value.creditedFinds === undefined || isList(value.creditedFinds, (key) => typeof key === 'string')),
+  progress: (value) => isRecord(value) && ['wins', 'clears', 'encounter'].every((key) => isCount(value[key])) &&
+    isRecord(value.runs) && Object.values(value.runs).every(isCount),
+  cards: (value) => isList(value, isCard),
+  soloProgress: (value) => isRecord(value) && isCount(value.bestLevel) && isCount(value.bestTrials),
+  dailyBest: (value) => isRecord(value) && isCount(value.levels) && value.levels <= DAILY_LEVELS &&
+    typeof value.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.date),
+  favorites: (value) => isRecord(value) && isList(value.fighters, isCritter) &&
+    isRecord(value.skins) && Object.entries(value.skins).every(([id, skin]) => isCritter(id) && isMutation(skin)),
+  save: validateSavedRun,
+  autosave: (value) => value?.players?.length === 1 && validateSavedRun({ version: 1, state: value }),
+};
+
+export function parseSaveBackup(source) {
+  if (typeof source !== 'string' || source.length > backupLimit) throw new Error('This backup is too large.');
+  let backup;
+  try { backup = JSON.parse(source); } catch { throw new Error('This file is not a Crittercards backup.'); }
+  if (backup?.format !== 'crittercards-save' || backup.version !== 1 || !isRecord(backup.data) ||
+      !Object.entries(backupSchema).every(([key, valid]) => backup.data[key] === null || valid(backup.data[key]))) {
+    throw new Error('This Crittercards backup is incomplete or invalid.');
+  }
+  return Object.fromEntries(Object.keys(backupSchema).map((key) => [key, backup.data[key]]));
+}
+
+export function restoreSaveBackup(storage, keys, data) {
+  const previous = Object.entries(keys).map(([field, key]) => [field, key, storage.getItem(key)]);
+  try {
+    for (const [field, key] of previous) {
+      if (!writeStorage(storage, key, data[field])) throw new Error('Could not import the backup into browser storage.');
+    }
+  } catch (error) {
+    for (const [, key, raw] of previous) {
+      try {
+        if (raw === null) storage.removeItem(key);
+        else storage.setItem(key, raw);
+      } catch {}
+    }
+    throw error;
+  }
+}
 
 export function readStorage(storage, key, fallback) {
   try { return JSON.parse(storage.getItem(key)) ?? fallback; } catch { return fallback; }

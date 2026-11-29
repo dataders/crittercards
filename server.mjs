@@ -137,7 +137,7 @@ function joinRoom(room, critterId, now) {
   return { ...snapshot(room, 1), token };
 }
 
-async function handleFriends(profiles, request, response, pathname) {
+async function handleFriends(profiles, rooms, request, response, pathname) {
   if (pathname === '/api/friends' && request.method === 'POST') {
     const { name } = await readJson(request);
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 24) {
@@ -149,7 +149,7 @@ async function handleFriends(profiles, request, response, pathname) {
       code = Array.from({ length: 8 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join('');
     } while (profiles.has(code));
     const token = randomBytes(32).toString('base64url');
-    profiles.set(code, { name: name.trim(), token, friends: new Set(), incoming: new Set(), outgoing: new Set() });
+    profiles.set(code, { name: name.trim(), token, friends: new Set(), incoming: new Set(), outgoing: new Set(), invites: new Map() });
     sendJson(response, 201, { code, token });
     return;
   }
@@ -158,11 +158,41 @@ async function handleFriends(profiles, request, response, pathname) {
   if (!profile) throw new RequestError(404, 'This friend profile is no longer available.');
   if (request.headers.authorization !== `Bearer ${profile.token}`) throw new RequestError(403, 'This friend profile belongs to another browser.');
 
+  const pruneInvites = (inbox, now) => {
+    for (const [sender, invite] of inbox) {
+      const room = rooms.get(invite.roomCode);
+      if (!room || isExpired(room, now) || room.tokens[1] || now >= invite.expires) inbox.delete(sender);
+    }
+  };
+  let joinedRoom;
   if (request.method === 'POST') {
-    const { action, target } = await readJson(request);
+    const { action, target, roomCode, roomToken } = await readJson(request);
+    const now = Date.now();
+    pruneInvites(profile.invites, now);
     const other = profiles.get(target);
     if (!other || target === code) throw new RequestError(400, 'Enter another player’s friend code.');
-    if (action === 'request') {
+    if (action === 'invite') {
+      if (!profile.friends.has(target)) throw new RequestError(403, 'You can only invite friends.');
+      pruneInvites(other.invites, now);
+      if (!other.invites.has(code) && other.invites.size >= 20) throw new RequestError(409, 'This friend has too many duel invites.');
+      let room = rooms.get(roomCode);
+      if (roomCode !== undefined) {
+        if (!room || isExpired(room, now) || !room.duel || room.publicMatch || room.tokens[0] !== roomToken || room.tokens[1]) {
+          throw new RequestError(409, 'Start a private duel room before inviting your friend.');
+        }
+      } else {
+        pruneExpiredRooms(rooms, now);
+        if (rooms.size >= roomCapacity) throw new RequestError(503, 'All rooms are currently in use.');
+        joinedRoom = createRoom(rooms, { critterId: null, publicMatch: false, duel: true, now });
+        room = rooms.get(joinedRoom.code);
+      }
+      other.invites.set(code, { roomCode: room.code, expires: now + 10 * 60 * 1000 });
+    } else if (action === 'joinInvite' || action === 'declineInvite') {
+      const invite = profile.invites.get(target);
+      if (!invite) throw new RequestError(409, 'That duel invite expired or the room is full.');
+      if (action === 'joinInvite') joinedRoom = joinRoom(rooms.get(invite.roomCode), null, now);
+      profile.invites.delete(target);
+    } else if (action === 'request') {
       if (profile.friends.has(target)) throw new RequestError(409, 'You are already friends.');
       if (profile.incoming.has(target)) throw new RequestError(409, 'This player has already sent you a request. Accept it below.');
       if (profile.outgoing.size >= 30 || other.incoming.size >= 30) throw new RequestError(409, 'Too many pending friend requests.');
@@ -186,9 +216,12 @@ async function handleFriends(profiles, request, response, pathname) {
   } else if (request.method !== 'GET') {
     throw new RequestError(405, 'Method not allowed.');
   }
+  pruneInvites(profile.invites, Date.now());
   const list = (codes) => [...codes].map((friendCode) => ({ code: friendCode, name: profiles.get(friendCode).name }));
   sendJson(response, 200, {
     code, name: profile.name, friends: list(profile.friends), incoming: list(profile.incoming), outgoing: list(profile.outgoing),
+    gameInvites: list(profile.invites.keys()),
+    ...(joinedRoom ? { room: joinedRoom } : {}),
   });
 }
 
@@ -685,7 +718,7 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         return;
       }
       if (pathname === '/api/friends' || pathname.startsWith('/api/friends/')) {
-        await handleFriends(friendProfiles, request, response, pathname);
+        await handleFriends(friendProfiles, rooms, request, response, pathname);
         return;
       }
 

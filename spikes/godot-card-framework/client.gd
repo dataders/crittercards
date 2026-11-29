@@ -389,6 +389,9 @@ func _render_rivals(entries: Array) -> void:
 		var has_status: bool = rival.hp > 0 and (vulnerable > 0 or frail > 0)
 		var target := Button.new()
 		target.text = "%s · %s HP\n%s" % [rival.name, _health_text(rival), rival.intent]
+		var damage = rival.get("damagePreview")
+		if compact_layout and damage is Dictionary:
+			target.text += "\n−%s HP · %s blocked" % [int(damage.hpLoss), int(damage.blocked)]
 		target.tooltip_text = rival.intent
 		target.custom_minimum_size.y = 88 if compact_layout else 54
 		target.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

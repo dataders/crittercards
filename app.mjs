@@ -11,7 +11,7 @@ import { dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDai
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
-import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, readStorage, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
+import { advanceSoloRewardSave, backupLimit, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, progress, purse, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
@@ -72,6 +72,12 @@ const devCheckpointKey = 'crittercards.dev-checkpoint.v1';
 const dailyKey = 'crittercards.daily.v1';
 const dailyBoardKey = 'crittercards.daily-board.v1';
 const favoritesKey = 'crittercards.favorites.v1';
+const backupKeys = {
+  collection: collectionKey, mutations: mutationCollectionKey, progress: progressKey, cards: cardKey,
+  soloProgress: soloProgressKey, dailyBest: dailyBestKey, favorites: favoritesKey, save: saveKey, autosave: godotSoloSaveKey,
+};
+const backupDialog = document.querySelector('#save-backup');
+const backupStatus = document.querySelector('#save-backup-status');
 const favorites = readStorage(localStorage, favoritesKey, {});
 const favoriteFighters = new Set(favorites.fighters ?? []);
 const favoriteSkins = new Map(Object.entries(favorites.skins ?? {}));
@@ -188,20 +194,27 @@ const friendsStatus = document.querySelector('#friends-status');
 const friendKey = 'crittercards.friend-profile.v1';
 let friendTicket = readStorage(localStorage, friendKey, null);
 let friendsBusy = false;
+let shownFriends;
+const friendActionLabels = {
+  accept: 'Accept', decline: 'Decline', cancel: 'Cancel', invite: 'Invite to 1v1',
+  joinInvite: 'Join 1v1', declineInvite: 'Decline invite',
+};
 
 function showFriendProfile(profile) {
+  shownFriends = profile ? JSON.stringify([profile.friends, profile.incoming, profile.outgoing, profile.gameInvites]) : null;
   friendsCreate.hidden = false;
   friendsPanel.hidden = !profile;
   if (!profile) return;
   friendsCreate.hidden = true;
   document.querySelector('#friend-code').textContent = profile.code;
   friendsLists.innerHTML = [
+    ['Duel invites', profile.gameInvites ?? [], ['joinInvite', 'declineInvite']],
     ['Incoming requests', profile.incoming, ['accept', 'decline']],
     ['Sent requests', profile.outgoing, ['cancel']],
-    ['Friends', profile.friends, []],
+    ['Friends', profile.friends, ['invite']],
   ].map(([label, people, actions]) => `<section class="friend-list"><h3>${label}</h3>
     ${people.length ? `<ul>${people.map(({ name, code }) => `<li><span>${escape(name)} · ${escape(code)}</span>
-      ${actions.map((action) => button(action[0].toUpperCase() + action.slice(1), action, { data: `data-friend-code="${escape(code)}" aria-label="${action} request for ${escape(name)}"` })).join('')}</li>`).join('')}</ul>` : '<p>None yet.</p>'}</section>`).join('');
+      ${actions.map((action) => button(friendActionLabels[action], action, { data: `data-friend-code="${escape(code)}" aria-label="${friendActionLabels[action]} · ${escape(name)}"` })).join('')}</li>`).join('')}</ul>` : '<p>None yet.</p>'}</section>`).join('');
 }
 
 async function updateFriends(operation, message = '') {
@@ -248,9 +261,40 @@ friendsLists.addEventListener('click', (event) => {
   const control = event.target.closest('[data-friend-code]');
   if (!control) return;
   event.stopPropagation();
-  updateFriends(() => friendProfile(friendTicket, { action: control.dataset.do, target: control.dataset.friendCode }));
+  const action = control.dataset.do;
+  const target = control.dataset.friendCode;
+  const room = ui.room;
+  if ((action === 'invite' || action === 'joinInvite') && (ui.run || ui.reconnect ||
+      (room && (action === 'joinInvite' || room.state || !room.duel || room.publicMatch || room.seat !== 0 || room.joined[1])))) {
+    friendsStatus.textContent = 'Return to the title or open an empty private duel room before inviting a friend.';
+    return;
+  }
+  updateFriends(async () => {
+    const profile = await friendProfile(friendTicket, {
+      action, target, ...(action === 'invite' && room ? { roomCode: room.code, roomToken: room.token } : {}),
+    });
+    if (profile.room) {
+      const { code, token } = profile.room;
+      writeStorage(sessionStorage, roomKey, { code, token });
+      attachRoom(await resumeRoom(code, token));
+      friendsDialog.close();
+      ui.notice = action === 'invite' ? 'Duel invite sent. Your friend can accept in Friends.' : '';
+      render();
+    }
+    return profile;
+  }, action === 'invite' ? 'Duel invite sent.' : '');
 });
 document.querySelector('#friends-refresh').addEventListener('click', () => updateFriends(() => friendProfile(friendTicket)));
+setInterval(async () => {
+  if (!friendsDialog.open || !friendTicket || friendsBusy) return;
+  const ticket = friendTicket;
+  try {
+    const profile = await friendProfile(ticket);
+    if (!friendsDialog.open || friendsBusy || friendTicket !== ticket) return;
+    const lists = JSON.stringify([profile.friends, profile.incoming, profile.outgoing, profile.gameInvites]);
+    if (shownFriends !== lists) showFriendProfile(profile);
+  } catch {}
+}, 4000);
 document.querySelector('#copy-friend-code').addEventListener('click', async () => {
   if (!friendTicket) return;
   try {
@@ -694,14 +738,14 @@ function trailMap(state) {
   return `<section class="area-overview" aria-labelledby="area-title">
       <img class="area-art" src="assets/${area.image}" alt="${escape(area.alt)}" width="1536" height="1024" fetchpriority="high">
       <div class="area-copy">
-        <p class="eyebrow">${state.daily ? `Daily challenge · ${escape(state.daily)} UTC` : `Act ${actIndex + 1} · Choose your route`}</p>
+        <p class="eyebrow">${state.daily ? `${state.dailyPractice ? 'Daily practice' : 'Daily challenge'} · ${escape(state.daily)} UTC` : `Act ${actIndex + 1} · Choose your route`}</p>
         <h1 id="area-title" tabindex="-1">${escape(act.name)}</h1>
         <p>${escape(area.description)}</p>
         <p class="area-boss">Level ${LEVELS_PER_ACT} · ${escape(act.boss)}</p>
       </div>
       ${purse(state)}
     </section>
-    ${state.daily ? dailyPersonalBest(state) : ''}
+    ${state.dailyPractice ? `<p>Practice · ${dailyLevelsCleared(state)} / ${DAILY_LEVELS} levels cleared</p>` : state.daily ? dailyPersonalBest(state) : ''}
     ${progress(state)}
     ${recruitment()}
     <section class="trail-xp" aria-label="Level progress">
@@ -774,7 +818,7 @@ function trailMap(state) {
         }).join('')}
       </div>
       ${merchant ? `<div class="merchant-detour">${!visited ? `<button type="button" class="route-option route-merchant" data-do="route" data-id="merchant" ${canLead ? '' : 'disabled'}>
-          <span class="route-tag">Merchant · optional stop</span><strong>${escape(merchant.name)}</strong><span>Spend gold on cards, then pick a fight on this level.</span>
+          <span class="route-tag">Merchant · optional stop</span><strong>${escape(merchant.name)}</strong><span>Buy cards from ${escape(merchant.keeper)}, then pick a fight on this level.</span>
         </button>` : `<div class="route-option route-merchant ${visited ? 'is-cleared' : 'is-future'}"><span class="route-tag">Merchant${visited ? ' · visited' : ' · optional stop'}</span><strong>${escape(merchant.name)}</strong><span>Returns to the same level.</span></div>`}</div>` : ''}
       ${camp ? `<div class="merchant-detour">${!campVisited ? `<button type="button" class="route-option route-camp" data-do="route" data-id="camp" ${canLead ? '' : 'disabled'}><span class="route-tag">Camp · optional stop</span><strong>Campfire</strong><span>Heal ${CAMP_HEAL_PERCENT}% of max HP, upgrade a card, or remove a card.</span></button>` : `<div class="route-option route-camp ${campVisited ? 'is-cleared' : 'is-future'}"><span class="route-tag">Camp${campVisited ? ' · visited' : ' · optional stop'}</span><strong>Campfire</strong><span>Heal or tune your deck, then return to this level.</span></div>`}</div>` : ''}
     </li>`;
@@ -824,6 +868,7 @@ function merchantShop(state) {
   const buyers = state.players.filter(({ id }) => !ui.room || ui.room.seat === id);
   return `<section class="battle-head"><div><p class="eyebrow">${trailLocation(state.encounter)} · Merchant</p><h1>${escape(merchant.name)}</h1></div>${purse(state)}</section>
     <section class="lobby-panel shop-panel" aria-label="Cards for sale">
+      <div class="shopkeeper"><h2>${escape(merchant.keeper)} <small>Shopkeeper</small></h2><p>“Welcome, travelers. Take a look before you head back into the woods.”</p></div>
       <p class="muted">Spend from the shared wallet. Each purchase adds one card to its buyer’s deck for this run.</p>
       <div class="shop-stock">${merchant.stock.map(({ id, price }) => {
         const card = CARDS[id];
@@ -1255,11 +1300,15 @@ function conclusion(state) {
       ${button('Back to title', 'home', { style: 'secondary' })}
     </section>`;
   }
+  if (state.dailyPractice) return `<section class="end-panel">
+    <h1>Daily practice complete</h1><p>${dailyLevelsCleared(state)} / ${DAILY_LEVELS} levels cleared</p>
+    <div class="turn-actions">${button('Practice again', 'daily-practice', { style: 'primary' })}${button('Ranked result', 'daily-result')}${button('Back to title', 'home')}</div>
+  </section>`;
   if (state.daily) return `<section class="end-panel">
     <h1>Daily challenge complete</h1><p>${escape(dailySummary(state))}</p>
     ${dailyPersonalBest(state)}
     ${!Array.isArray(state.dailyActions) ? '<p>Start a new daily run to post a verified score.</p>' : ''}
-    <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Daily leaderboard', 'daily-board')}${!Array.isArray(state.dailyActions) ? button('Start a verified run', 'daily-restart') : ''}${button('Back to title', 'home')}</div>
+    <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Daily practice', 'daily-practice')}${button('Daily leaderboard', 'daily-board')}${!Array.isArray(state.dailyActions) ? button('Start a verified run', 'daily-restart') : ''}${button('Back to title', 'home')}</div>
   </section>`;
   const won = state.phase === 'victory';
   return `<section class="end-panel">
@@ -1402,6 +1451,13 @@ function updateGodotBattle(state, primary) {
     selected: godotAim === index,
     targeted: CARDS[id].target === 'enemy',
   });
+  const phonePreview = (target) => {
+    if (!compactCombat.matches || !enabled || godotAim === null) return null;
+    if (Number.isInteger(godotAim) && !CARDS[player.hand[godotAim]]?.damage) return null;
+    const action = godotAim === 'companion' ? { type: 'companionStrike', player: seat, target }
+      : { type: 'play', player: seat, cardIndex: godotAim, target };
+    return previewMoveDamage(state, action)?.[target] ?? null;
+  };
   godotDelivery?.(JSON.stringify({
     active: true, enabled, targeting: godotAim !== null, round: state.round, title: state.duel ? '1v1 Duel' : getEncounter(state).name,
     compact: compactCombat.matches,
@@ -1418,6 +1474,7 @@ function updateGodotBattle(state, primary) {
       intentType: enemy.intent?.type,
       intentAmount: intentBadgeAmount(enemy.intent, enemy, state),
       intent: state.duel ? 'Opponent' : intentLabel(enemy.intent, enemy, state, true),
+      damagePreview: phonePreview(index),
     })),
   }));
 }
@@ -1656,6 +1713,7 @@ function acceptState(state, previous) {
   }
   if (state?.encounter !== previous?.encounter) ui.newCards = [];
   if (state?.duel) return;
+  if (state?.dailyPractice) return;
   if (state?.daily) {
     const saved = writeStorage(localStorage, dailyKey, state);
     if (!recordDailyBest(state) || !saved) ui.error = 'Could not save the daily challenge.';
@@ -1784,6 +1842,47 @@ function savedCheckpoint(state) {
     recruitSelections: ui.recruitSelections, recruitSeat: ui.room?.seat ?? ui.savedRecruitSeat,
   };
 }
+
+document.querySelector('#save-export').addEventListener('click', () => {
+  try {
+    const data = Object.fromEntries(Object.entries(backupKeys).map(([field, key]) => [field, readStorage(localStorage, key, null)]));
+    const active = !ui.room && ui.run && !ui.run.daily ? savedCheckpoint(ui.run) : null;
+    if (active && validateSavedRun(active)) data.save = active;
+    const source = JSON.stringify({ format: 'crittercards-save', version: 1, data });
+    parseSaveBackup(source);
+    const file = URL.createObjectURL(new Blob([source], { type: 'application/json' }));
+    const download = document.createElement('a');
+    download.href = file;
+    download.download = `crittercards-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(download);
+    download.click();
+    download.remove();
+    setTimeout(() => URL.revokeObjectURL(file), 30000);
+    backupStatus.textContent = 'Backup exported.';
+  } catch (error) {
+    backupStatus.textContent = error.message;
+  }
+});
+
+document.querySelector('#save-import').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (ui.room || ui.reconnect) {
+    backupStatus.textContent = 'Leave the online room before importing a backup.';
+    return;
+  }
+  const file = event.currentTarget.elements.file.files[0];
+  if (!file) return;
+  try {
+    if (file.size > backupLimit) throw new Error('This backup is too large.');
+    const data = parseSaveBackup(await file.text());
+    if (!backupDialog.open || ui.room || ui.reconnect) return;
+    if (!confirm('Replace this browser’s collection, progress, and saved runs with the selected backup?')) return;
+    restoreSaveBackup(localStorage, backupKeys, data);
+    location.reload();
+  } catch (error) {
+    backupStatus.textContent = error.message;
+  }
+});
 
 function loadDevRun(state, notice) {
   ui.run = state;
@@ -2213,6 +2312,11 @@ document.addEventListener('click', async (event) => {
     if (friendTicket) updateFriends(() => friendProfile(friendTicket));
     return;
   }
+  if (action === 'save-backup') {
+    backupStatus.textContent = '';
+    backupDialog.showModal();
+    return;
+  }
   if (action === 'check-invite' && ui.inviteActive) {
     ui.inviteDetails = null;
     render();
@@ -2357,6 +2461,14 @@ document.addEventListener('click', async (event) => {
     if (ui.run.encounter >= DAILY_LEVELS) ui.run = { ...ui.run, encounter: DAILY_LEVELS - 1, phase: 'victory' };
     acceptState(ui.run, null);
     startMusic(ui.run);
+    render();
+    return;
+  }
+  if (['daily-practice', 'daily-result'].includes(action) && state?.daily && !ui.room) {
+    const ranked = readStorage(localStorage, dailyKey, null);
+    if (ranked?.daily !== state.daily || !['victory', 'defeat'].includes(ranked.phase)) return;
+    ui.run = action === 'daily-practice' ? { ...createDailyRun(ranked.daily), dailyPractice: true } : ranked;
+    acceptState(ui.run, null);
     render();
     return;
   }
