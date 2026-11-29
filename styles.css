@@ -444,9 +444,15 @@ dialog::backdrop { background: #07120cca; }
 .title-quick-links { margin-block-start: .65rem; }
 .invite-panel .button { margin-inline-end: .45rem; }
 .shopkeeper { display: flex; align-items: center; gap: clamp(.65rem, 3vw, 1.2rem); }
+.shopkeeper-portrait { display: grid; flex: none; gap: .2rem; padding: 0; border: 0; background: transparent; color: var(--lime); }
+.shopkeeper-portrait:hover img { border-color: var(--gold); }
+.shopkeeper-portrait span { font-size: .8rem; }
 .shopkeeper img { flex: none; width: clamp(5.5rem, 24vw, 10rem); height: auto; border: 1px solid var(--line); border-radius: .55rem; }
 .shopkeeper h2 { margin-block-end: .3rem; }
 .shopkeeper small { color: var(--muted); font: 600 .8rem var(--body); }
+.shop-talk-reply { min-height: 4rem; }
+.shop-talk-choices { display: grid; gap: .4rem; }
+.shop-talk-choices .button { min-height: 2.75rem; text-align: start; }
 .lesson-vitals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
 .lesson-vitals div, .friend-list { padding: .55rem; border: 1px solid var(--line); border-radius: .4rem; }
 .lesson-vitals dt { font-weight: 700; }
