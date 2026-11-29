@@ -759,6 +759,9 @@ body:not([data-battle-area])::before {
 .game-stage { min-height: 0; overflow: auto; padding: .85rem .25rem 1.2rem; overscroll-behavior: contain; scrollbar-width: thin; }
 .game-stage[data-scene='combat'] { overflow: hidden; padding: 0; }
 #godot-battle { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: .6rem; }
+.game-main[data-godot-loading] #godot-battle {
+  background: #13231e url('assets/creepy-woods.webp') center / cover no-repeat;
+}
 .godot-shell-tools { min-width: 0; }
 .game-main:has(> .godot-shell-tools + #godot-battle:not([hidden])) {
   grid-template-rows: min-content minmax(0, 1fr);

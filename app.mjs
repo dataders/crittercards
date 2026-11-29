@@ -1859,6 +1859,7 @@ function render() {
   }
   for (const child of [...game.children]) if (child !== godotFrame) child.remove();
   game.toggleAttribute('data-godot-combat', Boolean(primaryGodot && godotBattle));
+  game.toggleAttribute('data-godot-loading', Boolean(primaryGodot && !godotDelivery));
   game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && (godotCampaign || godotTitle)));
   const duelTools = botQueueStatus(ui.room) + (state?.duel ? duelStatus(state) : '');
   const loading = primaryGodot && !godotDelivery
