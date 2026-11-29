@@ -106,6 +106,45 @@ test('a stale setup action is never retried after switching room instances', asy
   assert.equal(room.revision, 13);
 });
 
+test('a late expired poll from before recovery does not disconnect the restored room', { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const original = { code: 'ROOM', seat: 1, instanceId: 'original', revision: 12, state: null };
+  const restored = { ...original, instanceId: 'restored', revision: 10 };
+  const advanced = { ...restored, revision: 11 };
+  const started = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, { method }) => {
+    if (method === 'POST') {
+      return Response.json({ message: 'The room changed.', snapshot: restored }, { status: 409 });
+    }
+    reads += 1;
+    if (reads === 1) return Response.json(original);
+    if (reads === 2) {
+      started.resolve();
+      return pending.promise;
+    }
+    return Response.json(advanced);
+  });
+  const room = await resumeRoom('ROOM', 'test-seat');
+  const errors = [];
+  const resumedPolling = new Promise((resolve) => {
+    t.after(room.watch((snapshot) => {
+      if (snapshot.revision === advanced.revision) resolve(snapshot);
+    }, (error) => errors.push(error.status)));
+  });
+  t.mock.timers.tick(0);
+  await started.promise;
+  await assert.rejects(room.act({ type: 'deck' }), { status: 409 });
+  assert.equal(room.instanceId, 'restored');
+
+  pending.resolve(Response.json({ message: 'This room has expired.' }, { status: 410 }));
+  await new Promise(setImmediate);
+  t.mock.timers.tick(800);
+  assert.deepEqual(await resumedPolling, advanced);
+  assert.deepEqual(errors, []);
+});
+
 test('an unchanged conditional poll clears a temporary connection error', { timeout: 5000 }, async (t) => {
   const snapshot = { code: 'ROOM', seat: 1, revision: 12, state };
   const tag = 'W/"ROOM:1:12"';
