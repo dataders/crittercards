@@ -1484,7 +1484,10 @@ function updateGodotBattle(state, primary) {
     player: { name: CRITTERS[player.critterId].name, animal: player.critterId, hp: player.hp, maxHp: player.maxHp, block: player.block, skin: equippedSkin(player.critterId) },
     energy: player.energy, reserveEnergy: player.reserveEnergy, draw: player.drawPile.length, hand: player.hand.map(card), discard: player.discardPile.map(card),
     companion: Boolean(freeMoveAnimal(state, player) && !player.companionUsed && enabled),
-    potions: (player.potions ?? []).map((id) => POTIONS[id].name),
+    potions: (player.potions ?? []).map((id) => ({
+      name: POTIONS[id].name, text: POTIONS[id].description,
+      enabled: enabled && (!POTIONS[id].heal || player.hp < player.maxHp),
+    })),
     rivals: state.enemies.map((enemy, index) => ({
       index, name: [MUTATIONS[enemy.mutation]?.name, enemy.name].filter(Boolean).join(' '),
       animal: enemy.animal, hp: enemy.hp, maxHp: enemy.maxHp, block: enemy.block, skin: enemy.mutation,
