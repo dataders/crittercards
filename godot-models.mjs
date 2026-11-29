@@ -139,10 +139,11 @@ function routeGroups(state, seat) {
   return groups;
 }
 
-function stopGroups(state, seat) {
+function stopGroups(state, seat, sharedShop) {
   const player = state.players[seat];
   const atShop = state.phase === 'shop';
-  const remove = player.deck.map((id, index) => choice(`remove:${index}`, 'Remove ' + CARDS[id].name,
+  const buyerSuffix = sharedShop ? `:${seat}` : '';
+  const remove = player.deck.map((id, index) => choice(`remove:${index}${buyerSuffix}`, 'Remove ' + CARDS[id].name,
     `${CARD_REMOVAL_PRICE} gold`,
     { disabled: state.gold < CARD_REMOVAL_PRICE || !canRemoveRunCard(player.deck, index) }));
   if (!atShop) {
@@ -159,23 +160,26 @@ function stopGroups(state, seat) {
   const cards = MERCHANTS[state.encounter].stock.map(({ id, price }) => {
     const sold = state.soldCards.includes(id);
     const priceLabel = sold ? 'Sold' : `${price} gold`;
-    return choice(`buy:${id}`, sold ? 'Sold' : `Buy · ${priceLabel}`, `${CARDS[id].name} · ${priceLabel}`, {
+    return choice(`buy:${id}${buyerSuffix}`, sold ? 'Sold' : `Buy · ${priceLabel}`, `${CARDS[id].name} · ${priceLabel}`, {
       card: cardDetails(state, seat, id), disabled: sold || state.gold < price,
     });
   });
   const potions = Object.entries(POTIONS).map(([id, potion]) => {
     const price = potionPrice(state.encounter, id);
     const sold = (state.soldPotions ?? []).includes(id);
-    return choice(`buy-potion:${id}`, `${potion.name} · ${sold ? 'Sold' : price + ' gold'}`, potion.description, {
+    return choice(`buy-potion:${id}${buyerSuffix}`, `${potion.name} · ${sold ? 'Sold' : price + ' gold'}`, potion.description, {
       disabled: sold || state.gold < price || (player.potions?.length ?? 0) >= POTION_LIMIT,
     });
   });
+  const canLead = sharedShop || seat === 0;
+  const buyer = state.players[1 - seat];
   return [
     group('', [
+      ...(sharedShop ? [choice(`shop-seat:${buyer.id}`, `Shop for ${name(buyer.critterId)} · Player ${buyer.id + 1}`)] : []),
       choice('shop-talk', 'Talk to Charlotte'),
-      choice('leave-shop', 'Return to the trail', 'Choose a fight for a card reward.', { disabled: seat !== 0, tone: 'primary' }),
+      choice('leave-shop', 'Return to the trail', 'Choose a fight for a card reward.', { disabled: !canLead, tone: 'primary' }),
       ...(canSkipFight(state) ? [choice(`route:${SKIP_FIGHT_ROUTE}`, 'Continue without fighting',
-        'Advance to the next level and skip the card reward.', { disabled: seat !== 0 })] : []),
+        'Advance to the next level and skip the card reward.', { disabled: !canLead })] : []),
     ]),
     group('Cards', cards),
     group('Potions', potions, `Used in battle. Your pouch holds ${player.potions?.length ?? 0}/${POTION_LIMIT}.`),
@@ -310,7 +314,7 @@ export function buildCombatUI(state, { seat = 0, pending = false, selection = nu
 }
 
 export function buildRunUI(state, {
-  seat = 0, pending = false, status = '', recruits = [], selections = {}, recoveryCode = '', recoveryOpen = false,
+  seat = 0, pending = false, status = '', recruits = [], selections = {}, recoveryCode = '', recoveryOpen = false, sharedScreen = false,
 } = {}) {
   if (!state) return null;
   const screen = state.phase;
@@ -328,12 +332,14 @@ export function buildRunUI(state, {
     model.subtitle = `${seat === 0 ? 'Choose one option.' : 'Player 1 chooses the next route.'} ${progress}`;
     model.groups = routeGroups(state, seat);
   } else if (screen === 'camp' || screen === 'shop') {
+    const sharedShop = screen === 'shop' && sharedScreen && state.players.length === 2;
     model.title = screen === 'shop' ? MERCHANTS[state.encounter].name : 'Campfire';
     if (screen === 'camp' && state.campChoices[seat]) model.subtitle = 'Waiting for your partner.';
     else {
       model.subtitle = screen === 'camp' ? 'Choose one camp action.' : seat === 0 ? '' : 'Player 1 chooses when to leave.';
+      if (sharedShop) model.subtitle = `Shopping for ${name(state.players[seat].critterId)} · Player ${seat + 1}`;
       if (screen === 'shop') model.portrait = 'charlotte';
-      model.groups = stopGroups(state, seat);
+      model.groups = stopGroups(state, seat, sharedShop);
     }
   } else if (screen === 'reward') {
     const event = state.mysteryReward;

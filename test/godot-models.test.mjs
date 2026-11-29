@@ -95,6 +95,24 @@ test('native shop includes Charlotte, priced cards and an explanation of potions
   assert.ok(potions.options.every(({ label, description }) => /gold/.test(label) && description));
 });
 
+test('a shared-screen merchant can switch buyers without changing online authority', () => {
+  const state = jumpDevBattle(run(['fox', 'hare']), 4, 1, { scene: 'merchant' });
+  state.gold = 100;
+  state.players[0].potions = ['guardBrew', 'vigor', 'remedy'];
+  const model = (seat, sharedScreen) => buildRunUI(state, { seat, sharedScreen }).groups.flatMap(({ options }) => options);
+  const host = model(0, true);
+  const partner = model(1, true);
+  assert.equal(host.find(({ id }) => id === 'shop-seat:1')?.label, 'Shop for Pip · Player 2');
+  assert.equal(partner.find(({ id }) => id === 'shop-seat:0')?.label, 'Shop for Ember · Player 1');
+  assert.equal(host.find(({ id }) => id === 'buy-potion:remedy:0')?.disabled, true);
+  assert.equal(partner.find(({ id }) => id === 'buy-potion:remedy:1')?.disabled, false);
+  assert.equal(partner.some(({ id }) => id.startsWith('buy:') && id.endsWith(':0')), false);
+  assert.equal(partner.find(({ id }) => id === 'leave-shop')?.disabled, false);
+  const onlineGuest = model(1, false);
+  assert.equal(onlineGuest.some(({ id }) => id.startsWith('shop-seat:')), false);
+  assert.equal(onlineGuest.find(({ id }) => id === 'leave-shop')?.disabled, true);
+});
+
 test('native reward uses separate seat choices and private recovery requires an explicit open', () => {
   const state = jumpDevBattle(run(['fox', 'hare']), 3, 1, { scene: 'reward' });
   const model = buildRunUI(state, { recoveryCode: 'local-fixture-only' });
