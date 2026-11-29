@@ -7,7 +7,7 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { starterCritterIds, CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, campaignPosition, routesForCampaignLevel } from './data.mjs';
+import { BOSS_PERKS, bossPerkOptions, starterCritterIds, CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, campaignPosition, routesForCampaignLevel } from './data.mjs';
 import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -15,7 +15,7 @@ import { createAudioController } from './audio.mjs';
 import { watchGodotLoad } from './godot-loader.mjs';
 import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
 import { advanceManualDecisionSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
-import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
+import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, routeRecruits, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, isUnavailableRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
 
@@ -414,6 +414,7 @@ const ui = {
   run: null,
   perks: [null, null],
   hardPerks: [null, null],
+  bossPerks: [null, null],
   drafts: [null, null],
   recruitSelections: [null, null],
   recruits: [],
@@ -444,7 +445,7 @@ function updateRecruitProgress(state) {
   const current = readStorage(localStorage, progressKey, recruitProgress);
   const runKey = `${ui.room?.code ?? ui.savedRunOrigin ?? 'local'}:${state.runId}`;
   const bossMystery = state.mysteryReward && trailPosition(state.encounter).bossLevel;
-  const completed = state.phase === 'victory' ? TRAIL.length : state.encounter + Number(state.phase === 'reward' && !bossMystery);
+  const completed = state.phase === 'victory' ? (state.daily ? DAILY_LEVELS : TRAIL.length) : state.encounter + Number(state.phase === 'reward' && !bossMystery);
   const previous = current.runs[runKey] ?? 0;
   if (completed > previous) {
     current.runs[runKey] = completed;
@@ -761,7 +762,7 @@ async function checkInvite() {
 function trailMap(state) {
   const canLead = !ui.pending && (!ui.room || ui.room.seat === 0);
   const { actIndex, act } = trailPosition(state.encounter);
-  const levels = campaignActEncounters(actIndex, state.shortCampaign);
+  const levels = state.daily ? Array.from({ length: DAILY_LEVELS }, (_, index) => index) : campaignActEncounters(actIndex, state.shortCampaign);
   const area = areaScenes[actIndex];
   const currentIndex = levels.indexOf(state.encounter);
   return `<section class="area-overview" aria-labelledby="area-title">
@@ -770,7 +771,7 @@ function trailMap(state) {
         <p class="eyebrow">${state.daily ? `${state.dailyPractice ? 'Daily practice' : 'Daily challenge'} · ${escape(state.daily)} UTC` : `Act ${actIndex + 1} · Choose your route`}</p>
         <h1 id="area-title" tabindex="-1">${escape(act.name)}</h1>
         <p>${escape(area.description)}</p>
-        <p class="area-boss">Level ${levels.length} · ${escape(act.boss)}</p>
+        <p class="area-boss">${state.daily ? `Fight ${currentIndex + 1} of ${DAILY_LEVELS}` : `Level ${levels.length} · ${escape(act.boss)}`}</p>
       </div>
       ${purse(state)}
     </section>
@@ -822,14 +823,17 @@ function trailMap(state) {
           const reward = featured ? 'Featured card' : elite ? 'Level up + perk' : 'Card draft';
           const opening = elite ? route.enemies.map((enemy, index) =>
             `${enemy.name}: ${intentLabel(getEnemyIntent({ ...state, enemies: [] }, route, index, 1), enemy, state, true)}.`).join(' ') : '';
+          const recruits = routeRecruits(state, route, collection, recruitProgress);
           const rules = [
+            ...recruits.map(({ name, ability, description, requirement }) =>
+              `${name} · ${ability}. ${description}${requirement ? ' ' + requirement + '.' : ''}`),
             route.subtitle,
             opening,
             featured ? `Each player can draft ${featured.name}. ${featured.description}` :
               elite ? 'Each player gains one level and 3 max HP, chooses a perk, and can draft or skip a card.' :
                 'Each player can draft one card or skip.',
             route.hardReward ? `Extra run-long perk: ${hardPerkOptions(state.players.length).map((perk) => perk.name).join(', ')}.` : '',
-            !state.daily && bossLevel && level < TRAIL.length - 1 ? 'The party recovers to full health before the next act.' : '',
+            !state.daily && bossLevel && level < TRAIL.length - 1 ? 'Choose an act boss perk and recover to full health before the next act.' : '',
           ].filter(Boolean).join(' ');
           const helpId = `route-rules-${route.id}`;
           const routeClass = featured ? 'route-trial' : elite ? 'route-hard' : 'route-standard';
@@ -839,6 +843,8 @@ function trailMap(state) {
               <strong>${escape(routeName)}</strong>
               <span class="route-prize">${reward}${featured ? ' · ' + escape(featured.name) : ''}</span>
               ${rivals}
+              ${recruits.length ? `<span class="route-prize">${recruits.map(({ name, ability, requirement }) => escape(
+                `${requirement ? 'Locked' : 'Recruit'} · ${name} · ${ability}`)).join('<br>')}</span>` : ''}
               ${canLead ? '<span class="route-fight-label">Start fight →</span>' : ''}
             </button>
             <button type="button" class="button route-rules" data-rule aria-label="Details for ${escape(route.name)}" aria-describedby="${helpId}">Details</button>
@@ -1153,15 +1159,18 @@ function rewards(state) {
         const card = offers.length ? ui.drafts[seat] : 'skip';
         const recruits = availableRecruits(state, seat);
         const recruit = recruits.includes(ui.recruitSelections[seat]) ? recruitName(ui.recruitSelections[seat]) : null;
-        const ready = (!levelUp || perk) && card && (!state.hardReward || ui.hardPerks[seat]);
+        const bossPerks = bossPerkOptions(state, player);
+        const savedBossPerk = saved?.bossPerkId;
+        const ready = (!levelUp || perk) && card && (!state.hardReward || ui.hardPerks[seat]) &&
+          (!bossPerks.length || ui.bossPerks[seat]);
         const selection = offers.length ? (card === 'skip' ? 'No new card' : CARDS[card]?.name) : 'Ready to continue.';
         const guidance = !enabled ? 'Waiting for this player to choose.' : levelUp && !perk ? 'Choose a perk to level up.' :
-          !card ? 'Choose a card or select Skip card.' : !ready ? 'Choose a Hard route perk.' :
+          !card ? 'Choose a card or select Skip card.' : !ready ? (bossPerks.length ? 'Choose an act boss perk.' : 'Choose a Hard route perk.') :
           solo ? [perk?.name, selection, recruit && `Recruit ${recruit}`].filter(Boolean).join(' · ') : recruit ? `Ready to recruit ${recruit}.` : 'Ready to confirm.';
         return `<section>
           <div class="section-heading"><h2>${escape(critter.name)}${solo ? '' : ` · ${playerName(seat)}`}</h2><span class="muted">${saved ? 'Ready' : levelUp ? `Level ${player.level} → ${player.level + 1}` : ''}</span></div>
           ${levelMeter(state, seat)}
-          ${saved ? `<p>${savedCard ? `Learned ${escape(CARDS[savedCard].name)}` : offers.length ? 'Skipped the card' : 'Confirmed the find'}${savedPerk ? ` and chose ${escape(LEVEL_PERKS[savedPerk]?.name)}` : ''}${savedHardPerk ? ` and ${escape(HARD_PERKS[savedHardPerk].name)}` : ''}.${saved.recruitId ? ` Recruited ${escape(recruitName(recruitKey(saved.recruitId, saved.recruitMutation)))}.` : ''}</p>` : `
+          ${saved ? `<p>${savedCard ? `Learned ${escape(CARDS[savedCard].name)}` : offers.length ? 'Skipped the card' : 'Confirmed the find'}${savedPerk ? ` and chose ${escape(LEVEL_PERKS[savedPerk]?.name)}` : ''}${savedHardPerk ? ` and ${escape(HARD_PERKS[savedHardPerk].name)}` : ''}${savedBossPerk ? ` and ${escape(BOSS_PERKS[savedBossPerk].name)}` : ''}.${saved.recruitId ? ` Recruited ${escape(recruitName(recruitKey(saved.recruitId, saved.recruitMutation)))}.` : ''}</p>` : `
             ${recruitReward(state, seat, recruits, enabled)}
             ${levelUp ? `<h3 class="reward-label">1. Choose a perk for this run</h3>
             <div class="level-options" aria-label="Level-up perk">${rewardPerkChoices(perks, 'perk', seat, ui.perks[seat], enabled)}</div>` : ''}
@@ -1171,6 +1180,8 @@ function rewards(state) {
             <div class="hand-grid">${offers.map((id, index) => actionCard(state, seat, id, index, enabled, true, card)).join('')}</div>` : ''}
             ${state.hardReward ? `<h3 class="reward-label">3. Choose a Hard route perk</h3>
               <div class="level-options" aria-label="Hard route perk">${rewardPerkChoices(hardPerkOptions(state.players.length), 'hard-perk', seat, ui.hardPerks[seat], enabled)}</div>` : ''}
+            ${bossPerks.length ? `<h3 class="reward-label">Choose an act boss perk</h3>
+              <div class="level-options" aria-label="Act boss perk">${rewardPerkChoices(bossPerks, 'boss-perk', seat, ui.bossPerks[seat], enabled)}</div>` : ''}
             <div class="reward-confirm">
               <p class="reward-status" aria-live="polite">${escape(guidance)}</p>
               ${button(solo ? (offers.length ? 'Claim reward' : 'Continue') : `Confirm ${playerName(seat)} reward`, 'draft', { style: 'primary', disabled: !enabled || !ready, data: `data-seat="${seat}"` })}
@@ -1473,8 +1484,9 @@ function godotRunModel(state, seat = godotSceneSeat(state)) {
   return buildRunUI(state, {
     sharedScreen: !ui.room && state.players.length === 2,
     seat, pending: ui.pending, status: ui.error || (ui.notice === 'Saved game loaded.' ? '' : ui.notice),
+    recruitment: { owned: collection, progress: recruitProgress },
     recruits: state.phase === 'reward' ? availableRecruits(state, seat) : [],
-    selections: { perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat], cardId: ui.drafts[seat], recruit: ui.recruitSelections[seat] },
+    selections: { perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat], bossPerkId: ui.bossPerks[seat], cardId: ui.drafts[seat], recruit: ui.recruitSelections[seat] },
     recoveryOpen: godotRecoveryOpen, recoveryCode: ui.room?.seat === 0 ? ui.room.recoveryCode : '',
   });
 }
@@ -1576,18 +1588,19 @@ function godotUiAction(state, action, payload) {
       const value = values?.[field.id];
       return [field.id, field.options.some(({ id }) => id === value) ? value : field.value];
     }));
-    const { cardId, perkId, hardPerkId, recruit } = found;
-    if (perkId === '' || hardPerkId === '' || cardId === '') {
-      ui.error = perkId === '' ? 'Choose a level perk.' : hardPerkId === '' ? 'Choose a Hard route perk.' : 'Choose a card or skip it.';
+    const { cardId, perkId, hardPerkId, bossPerkId, recruit } = found;
+    if (perkId === '' || hardPerkId === '' || bossPerkId === '' || cardId === '') {
+      ui.error = perkId === '' ? 'Choose a level perk.' : hardPerkId === '' ? 'Choose a Hard route perk.' : bossPerkId === '' ? 'Choose an act boss perk.' : 'Choose a card or skip it.';
       render();
       return;
     }
     ui.perks[player] = perkId;
     ui.hardPerks[player] = hardPerkId;
+    ui.bossPerks[player] = bossPerkId;
     ui.drafts[player] = cardId;
     ui.recruitSelections[player] = recruit;
     const selected = parseRecruitKey(recruit);
-    return dispatch({ type: 'draft', player, cardId: cardId === 'skip' ? null : cardId, perkId, hardPerkId: hardPerkId ?? null,
+    return dispatch({ type: 'draft', player, cardId: cardId === 'skip' ? null : cardId, perkId, hardPerkId: hardPerkId ?? null, bossPerkId: bossPerkId ?? null,
       recruitId: selected?.id ?? null, recruitMutation: selected?.mutation ?? null });
   }
   const [kind, id] = action.split(':');
@@ -1829,6 +1842,7 @@ function acceptState(state, previous) {
   if (state?.encounter !== previous?.encounter || state?.phase !== previous?.phase) {
     ui.perks = [null, null];
     ui.hardPerks = [null, null];
+    ui.bossPerks = [null, null];
     ui.drafts = [null, null];
     ui.recruitSelections = [null, null];
     ui.recruits = [];
@@ -1975,7 +1989,7 @@ function canSaveBattleAndChoose(state) {
 function savedCheckpoint(state) {
   return {
     version: 1, state, origin: ui.room?.code ?? ui.savedRunOrigin ?? 'local',
-    perks: ui.perks, hardPerks: ui.hardPerks, drafts: ui.drafts,
+    perks: ui.perks, hardPerks: ui.hardPerks, bossPerks: ui.bossPerks, drafts: ui.drafts,
     recruitSelections: ui.recruitSelections, recruitSeat: ui.room?.seat ?? ui.savedRecruitSeat,
   };
 }
@@ -2762,6 +2776,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'end') return dispatch({ type: 'endTurn', player: seat });
   if (action === 'perk') ui.perks[seat] = id;
   if (action === 'hard-perk') ui.hardPerks[seat] = id;
+  if (action === 'boss-perk') ui.bossPerks[seat] = id;
   if (action === 'draft-pick') ui.drafts[seat] = id;
   if (action === 'recruit-pick' && availableRecruits(state, seat).includes(id)) {
     ui.recruitSelections[seat] = ui.recruitSelections[seat] === id ? null : id;
@@ -2771,7 +2786,7 @@ document.addEventListener('click', async (event) => {
     const recruit = availableRecruits(state, seat).includes(selected) ? parseRecruitKey(selected) : null;
     return dispatch({
       type: 'draft', player: seat, cardId: ui.drafts[seat] === 'skip' ? null : ui.drafts[seat],
-      perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat],
+      perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat], bossPerkId: ui.bossPerks[seat],
       recruitId: recruit?.id ?? null, recruitMutation: recruit?.mutation ?? null,
     });
   }

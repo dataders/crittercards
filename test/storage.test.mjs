@@ -11,7 +11,7 @@ const apply = (state, action) => applyAction(state, { player: 0, ...action });
 test('portable backups preserve saves and skins and reject invalid imports before writing', () => {
   const data = {
     collection: ['fox'], mutations: { variants: ['fox:gold'], equipped: { fox: 'gold' } },
-    progress: null, cards: null, soloProgress: null, dailyBest: { levels: 10, date: '2026-11-28' },
+    progress: null, cards: null, soloProgress: null, dailyBest: { levels: DAILY_LEVELS, date: '2026-11-28' },
     favorites: null, save: saved(createRun(['fox'], 42)), autosave: null,
   };
   const backup = { format: 'crittercards-save', version: 1, data };

@@ -119,13 +119,13 @@ test('the second fighter gets 10 Block before the opening turn only', () => {
   }
 });
 
-test('Daily Challenge finishes at the first act boss', () => {
-  const level19 = jumpDevBattle(createDailyRun('2026-11-28'), 19, 1, { scene: 'reward' });
-  const level20 = applyAction(level19, { type: 'draft', player: 0 });
-  assert.equal(level20.encounter, 19);
-  assert.equal(level20.phase, 'route');
-  const bossReward = jumpDevBattle(level20, 20, 1, { scene: 'reward' });
-  const victory = applyAction(bossReward, { type: 'draft', player: 0 });
+test('Daily Challenge ends after exactly five fights', () => {
+  const fourth = jumpDevBattle(createDailyRun('2026-11-28'), 4, 1, { scene: 'reward' });
+  const next = applyAction(fourth, { type: 'draft', player: 0 });
+  assert.equal(next.encounter, 4);
+  assert.equal(next.phase, 'route');
+  const fifth = jumpDevBattle(next, 5, 1, { scene: 'reward' });
+  const victory = applyAction(fifth, { type: 'draft', player: 0 });
   assert.equal(victory.phase, 'victory');
-  assert.equal(dailyLevelsCleared(victory), 20);
+  assert.equal(dailyLevelsCleared(victory), 5);
 });

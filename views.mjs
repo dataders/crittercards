@@ -1,3 +1,4 @@
+import { BOSS_PERKS, DAILY_LEVELS, CRITTER_UNLOCKS, meetsRecruitmentRequirement } from './data.mjs';
 import { ACTS, CARDS, CRITTERS, COMPANION_ABILITIES, FLOODGATE_RECOIL_PERCENT, FRAIL_BLOCK_LOSS, HARD_PERKS, LEVELS_PER_ACT, TRAIL, TYPES, briarHealer, canAffordCard, canTakeTurn, freeMoveAnimal, getCardDescription, getCompanionDescription, getEncounter, levelXp, LEVEL_UP_XP, matchup, previewRivalHealing, previewRoundDamage, regularWinsUntilLevelUp, trailPosition } from './game.mjs';
 import { CAMPAIGN_LEVELS_PER_ACT, campaignBattleTitle, campaignPosition, COMBAT_TERMS, MUTATIONS, POTIONS, POTION_LIMIT } from './data.mjs';
 
@@ -29,6 +30,29 @@ export function titleScreen({ savedGame = '', modes }) {
       ${modes}
     </div>
   </section>`;
+}
+
+export function routeRecruits(state, route, owned, progress) {
+  const { bossLevel, level, actIndex } = trailPosition(state.encounter);
+  const afterWin = {
+    wins: (progress.wins ?? 0) + 1,
+    clears: (progress.clears ?? 0) + Number(bossLevel),
+    encounter: Math.max(progress.encounter ?? 0, actIndex > 0 || bossLevel ? 3 : Math.min(level, 2)),
+  };
+  return [...new Set(route.enemies.map(({ animal }) => animal))].flatMap((id) => {
+    const gate = CRITTER_UNLOCKS[id];
+    if (!gate || gate.kind === 'starter' || owned.has(id)) return [];
+    const ability = COMPANION_ABILITIES[id];
+    const requirement = gate.kind === 'encounter'
+      ? ['Win your first fight', 'Win your second fight', 'Clear Act I'][gate.count - 1] ?? 'Career milestone required'
+      : `${gate.count} career ${gate.kind === 'clears' ? 'boss' : 'fight'} wins needed`;
+    return [{
+      name: CRITTERS[id].name,
+      ability: ability.name,
+      description: getCompanionDescription(id, 0, { compact: true, solo: state.players.length === 1 }),
+      requirement: meetsRecruitmentRequirement(id, afterWin) ? '' : requirement,
+    }];
+  });
 }
 
 export function portraitAsset(animal, mutation) {
@@ -85,6 +109,7 @@ function allyCard(player, seat, state, skin) {
       <strong class="unit-name">${escape(critter.name)}</strong>
       ${health(player)}
       ${effects(player, `team-${seat}`)}
+      ${(player.bossPerks ?? []).map((id) => `<span class="unit-meta" title="${escape(BOSS_PERKS[id].description)}">${escape(BOSS_PERKS[id].name)}</span>`).join('')}
       ${player.hardPerk ? `<span class="unit-meta" title="${escape(HARD_PERKS[player.hardPerk].description)}">${escape(HARD_PERKS[player.hardPerk].name)}</span>` : ''}
       <span class="unit-meta">${player.hp <= 0 ? 'Fainted' : `${player.energy} energy`}</span>
       ${player.companionId ? `<span class="unit-meta">With ${escape(CRITTERS[player.companionId].name)} · ${escape(TYPES[CRITTERS[player.companionId].type].name)} companion</span>` : ''}
@@ -199,7 +224,7 @@ export function trailLocation(encounter, shortCampaign) {
 export function progress(state) {
   const { actIndex, level } = campaignPosition(state.encounter, state.shortCampaign);
   const actLength = state.shortCampaign ? CAMPAIGN_LEVELS_PER_ACT : LEVELS_PER_ACT;
-  if (state.daily) return `<p class="progress-track" aria-label="Daily challenge progress">Level ${level} / ${LEVELS_PER_ACT}</p>`;
+  if (state.daily) return `<p class="progress-track" aria-label="Daily challenge progress">Fight ${state.encounter + 1} / ${DAILY_LEVELS}</p>`;
   return `<ol class="progress-track" aria-label="Campaign progress">${ACTS.map((_, index) =>
     `<li class="${index < actIndex ? 'is-complete' : ''}" ${index === actIndex ? 'aria-current="step"' : ''}>Act ${index + 1}${index < actIndex ? ' · Cleared' : index === actIndex ? level > actLength ? ' · Finishing saved encounter' : ` · ${level}/${actLength}` : ''}</li>`).join('')}</ol>`;
 }

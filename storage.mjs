@@ -1,4 +1,4 @@
-import { CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, DAILY_LEVELS, HARD_PERKS, LEVEL_PERKS, MERCHANTS, TRAIL, MUTATIONS, parseRecruitKey, POTIONS, POTION_LIMIT, MYSTERY_CARDS, SKIP_FIGHT_ROUTE, campaignActEncounters, trailPosition } from './data.mjs';
+import { BOSS_PERKS, CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, DAILY_LEVELS, HARD_PERKS, LEVEL_PERKS, MERCHANTS, TRAIL, MUTATIONS, parseRecruitKey, POTIONS, POTION_LIMIT, MYSTERY_CARDS, SKIP_FIGHT_ROUTE, campaignActEncounters, trailPosition } from './data.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -8,6 +8,7 @@ const isCritter = (id) => typeof id === 'string' && Object.hasOwn(CRITTERS, id);
 const isMutation = (id) => typeof id === 'string' && Object.hasOwn(MUTATIONS, id);
 const isRecruit = (id) => typeof id === 'string' && Object.hasOwn(CRITTER_UNLOCKS, id) && CRITTER_UNLOCKS[id].kind !== 'starter';
 const isHardPerk = (id) => typeof id === 'string' && Object.hasOwn(HARD_PERKS, id);
+const isBossPerk = (id) => typeof id === 'string' && Object.hasOwn(BOSS_PERKS, id);
 const isLevelPerk = (id) => typeof id === 'string' && Object.hasOwn(LEVEL_PERKS, id);
 const isPotion = (id) => typeof id === 'string' && Object.hasOwn(POTIONS, id);
 const isCampChoice = (value) => value === null || ['heal', 'upgrade', 'remove'].includes(value);
@@ -127,6 +128,8 @@ function validPlayer(player, seat) {
   return validVitals(player) && player.id === seat && isCritter(player.critterId) &&
     (player.companionId == null || (Object.hasOwn(COUSINS, player.critterId) &&
       isCritter(player.companionId) && Boolean(CRITTERS[player.companionId].animal))) &&
+    (player.bossPerks === undefined || (isList(player.bossPerks, isBossPerk) &&
+      player.bossPerks.length <= 2 && new Set(player.bossPerks).size === player.bossPerks.length)) &&
     (player.hardPerk == null || isHardPerk(player.hardPerk)) &&
     ['energy', 'reserveEnergy', 'level', 'attackBonus'].every((key) => isCount(player[key])) &&
     ['deck', 'hand', 'drawPile', 'discardPile'].every((key) => isList(player[key], isCard)) &&
@@ -154,7 +157,8 @@ function validEnemy(enemy, seats) {
 
 function validRewardPick(pick) {
   return pick === null || isCard(pick) || (isRecord(pick) && (pick.cardId === null || isCard(pick.cardId)) &&
-    (pick.perkId === null || isLevelPerk(pick.perkId)) && (pick.hardPerkId == null || isHardPerk(pick.hardPerkId)) && (pick.recruitId === undefined ?
+    (pick.perkId === null || isLevelPerk(pick.perkId)) && (pick.hardPerkId == null || isHardPerk(pick.hardPerkId)) &&
+    (pick.bossPerkId == null || isBossPerk(pick.bossPerkId)) && (pick.recruitId === undefined ?
       pick.recruitMutation === undefined :
       typeof pick.recruitId === 'string' && Object.hasOwn(CRITTER_UNLOCKS, pick.recruitId) &&
       (pick.recruitMutation === undefined || isMutation(pick.recruitMutation))));
@@ -241,6 +245,7 @@ export function savedRewardChoices(saved) {
   return {
     perks: forSeats(saved.perks, isLevelPerk),
     hardPerks: forSeats(saved.hardPerks, isHardPerk),
+    bossPerks: forSeats(saved.bossPerks, isBossPerk),
     drafts: forSeats(saved.drafts, (card) => card === 'skip' || isCard(card)),
     recruitSelections: forSeats(saved.recruitSelections, (key) => Boolean(parseRecruitKey(key))),
   };
@@ -263,6 +268,7 @@ export function advanceManualDecisionSave(storage, previous, next, origin) {
   }
   return writeStorage(storage, saveKey, {
     ...saved, state: next, perks: choices.perks, hardPerks: choices.hardPerks, drafts: choices.drafts,
+    ...(saved.bossPerks ? { bossPerks: choices.bossPerks } : {}),
     ...(saved.recruitSelections ? { recruitSelections: choices.recruitSelections } : {}),
   });
 }

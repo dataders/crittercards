@@ -1,7 +1,7 @@
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, matchup, FRAIL_BLOCK_LOSS, POTIONS, POTION_LIMIT, potionPrice, BUILD_PATHS, isEliteRoute, CAMP_HEAL_PERCENT,
   MUTATIONS, MUTATION_SLOTS, mutationForSlot, recruitKey, MYSTERY_CARDS,
-  COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition, DAILY_LEVELS,
+  COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition, DAILY_LEVELS, BOSS_PERKS, bossPerkOptions,
   FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, hasMysteryRoute, campaignActEncounters, routesForCampaignLevel, SKIP_FIGHT_ROUTE,
   CAMPAIGN_DRAFT_CARDS, rivalHealth, briarHealer, BASE_CARDS, BASIC_CARDS, ENERGY_CARDS, STARTER_DECK, STARTING_DECK_SIZE, MIN_STARTING_ONE_COST, MAX_STARTING_COPIES,
   MIN_RUN_DECK_SIZE, CARD_UNLOCKS, MARK_DAMAGE, describeCard, deckLibrary, startingLibraryFor,
@@ -107,15 +107,19 @@ function drawHand(state, player) {
   });
   if (scheduled !== -1) player.hand.push(player.drawPile.splice(scheduled, 1)[0]);
   while (player.hand.length < handSize) {
-    if (player.drawPile.length === 0) {
-      if (player.discardPile.length === 0) break;
-      player.drawPile = shuffle(state, player.discardPile);
-      player.discardPile = [];
-    }
-    const next = player.drawPile.findLastIndex((id) => (CARDS[id].drawRound ?? 1) <= state.round);
-    if (next === -1) break;
-    player.hand.push(player.drawPile.splice(next, 1)[0]);
+    if (!drawCard(state, player)) break;
   }
+}
+
+function drawCard(state, player) {
+  if (player.drawPile.length === 0 && player.discardPile.length > 0) {
+    player.drawPile = shuffle(state, player.discardPile);
+    player.discardPile = [];
+  }
+  const next = player.drawPile.findLastIndex((id) => (CARDS[id].drawRound ?? 1) <= state.round);
+  if (next === -1) return false;
+  player.hand.push(player.drawPile.splice(next, 1)[0]);
+  return true;
 }
 
 const defensiveIntents = new Set(['guard', 'shadowWard', 'mendRivals', 'rally']);
@@ -252,6 +256,8 @@ function beginEncounter(state, startingRound = 1) {
     player.hand = [];
     player.reserveEnergy = 0;
     player.ambushUsed = false;
+    delete player.secondWindUsed;
+    delete player.emberGuardUsed;
   }
   log(state, `${encounter.trainer} challenges the pack.`);
   beginRound(state);
@@ -672,12 +678,27 @@ function playCard(state, action, report) {
     if (card.target === 'enemy') targets.push(target);
     if (card.damage) lastHitTarget = target;
   }
+  if (player.block > before[player.id].block && !player.emberGuardUsed && player.bossPerks?.includes('emberGuard')) {
+    player.emberGuardUsed = true;
+    player.reserveEnergy += 1;
+    log(state, `${critterName(player)} banks 1 energy with Ember Guard.`);
+  }
   recordEffect(state, 'card', card.id, action.player, targets, supportChanges(state, before));
   if (lastHitTarget !== undefined) finishAttackAction(state, { player: action.player, target: lastHitTarget }, report);
 }
 
-function defeatEnemy(state, enemy, seat = state.activePlayer) {
+function defeatEnemy(state, enemy, seat = state.activePlayer, poisonOwner = seat) {
   enemy.intent = null;
+  const poison = Math.floor((enemy.poison ?? 0) / 2);
+  const player = state.players[poisonOwner];
+  if (poison && player?.bossPerks?.includes('venomBloom')) {
+    const survivor = state.enemies.find(({ hp }) => hp > 0);
+    if (survivor) {
+      survivor.poison = (survivor.poison ?? 0) + poison;
+      survivor.poisonOwner = poisonOwner;
+      log(state, `Venom Bloom spreads ${poison} Poison to ${survivor.name}.`);
+    }
+  }
   if (enemy.poison) enemy.poison = 0;
   state.gold += enemy.gold;
   log(state, `${enemy.name} falls. The pack earns ${enemy.gold} gold.`);
@@ -780,6 +801,7 @@ function resolveCardEffect(state, player, card, target, attackerId, reportDamage
     for (const [effect, label] of [['poison', 'Poison'], ['vulnerable', 'Vulnerable'], ['frail', 'Frail']]) {
       if (!card[effect]) continue;
       enemy[effect] = (enemy[effect] ?? 0) + card[effect];
+      if (effect === 'poison' && !state.duel) enemy.poisonOwner = player.id;
       applied.push(`${card[effect]} ${label}`);
     }
     if (card.mark) {
@@ -926,7 +948,7 @@ function resolveRivals(state, reportHit) {
       enemy.poison -= 1;
       log(state, `${enemy.name} loses ${damage} HP to Poison.`);
       if (enemy.hp === 0) {
-        defeatEnemy(state, enemy);
+        defeatEnemy(state, enemy, state.activePlayer, enemy.poisonOwner);
         continue;
       }
     }
@@ -1023,7 +1045,7 @@ export function recruitOptions(state, seat) {
   return [...offers];
 }
 
-function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang', hardPerkId = null, recruitId = null, recruitMutation = null }) {
+function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang', hardPerkId = null, bossPerkId = null, recruitId = null, recruitMutation = null }) {
   const levelUp = grantsLevelUp(state);
   if (state.rewardPicks[playerIndex]) throw new Error('You have already claimed your reward.');
   if (recruitMutation !== null && (recruitId === null || typeof recruitMutation !== 'string' || !Object.hasOwn(MUTATIONS, recruitMutation))) {
@@ -1040,8 +1062,16 @@ function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang',
   } else if (hardPerkId !== null) throw new Error('No Hard route perk is available.');
 
   const player = state.players[playerIndex];
+  if (bossPerkId !== null && !bossPerkOptions(state, player).some(({ id }) => id === bossPerkId)) {
+    throw new Error('Choose an available act boss perk.');
+  }
   if (levelUp && levelPerkChoices(player).find((perk) => perk.id === perkId).maxed) throw new Error('This perk is maxed out for this run.');
   state.rewardPicks[playerIndex] = { cardId, perkId: levelUp ? perkId : null, hardPerkId };
+  if (bossPerkId !== null) {
+    state.rewardPicks[playerIndex].bossPerkId = bossPerkId;
+    (player.bossPerks ??= []).push(bossPerkId);
+    log(state, `${critterName(player)} gains ${BOSS_PERKS[bossPerkId].name} for the rest of the run.`);
+  }
   if (recruitId !== null) {
     state.rewardPicks[playerIndex].recruitId = recruitId;
     if (CRITTER_UNLOCKS[recruitId].kind !== 'starter') {
@@ -1309,6 +1339,10 @@ function playCompanionMove(state, action, report) {
   log(state, `${CRITTERS[animal].name} uses ${ability.name}${alongside}.`);
   const before = supportSnapshot(state);
   resolveCardEffect(state, player, ability, action.target, animal, report?.hit);
+  if (state.enemies[action.target].hp === 0 && !player.secondWindUsed && player.bossPerks?.includes('secondWind')) {
+    player.secondWindUsed = true;
+    if (drawCard(state, player)) log(state, `${critterName(player)} draws a card with Second Wind.`);
+  }
   recordEffect(state, 'companion', animal, action.player, [action.target], supportChanges(state, before));
   finishAttackAction(state, action, report);
 }
