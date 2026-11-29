@@ -29,7 +29,7 @@ const staticFiles = new Set([
   '/audio.mjs', '/solo-progress.mjs', '/combat-input.mjs', '/combat-effects.mjs', '/data.mjs', '/storage.mjs', '/view-state.mjs', '/views.mjs', '/godot-loader.mjs',
   '/assets/crittercards-soundtrack.zip', enchantedWoodsAlbum,
   '/godot-client.html', '/godot-client.css', '/godot-client.mjs', '/godot-models.mjs',
-  '/tutorial.css', '/tutorial.mjs',
+  '/tutorial.css', '/tutorial.mjs', '/release-notice.mjs',
   '/moment-tools.mjs', '/moment-tools.css', '/moments.mjs',
   ...['godot', 'godot-third-party', 'card-framework', 'card-art'].map((name) => '/godot-preview/licenses/' + name + '.txt'),
   ...['html', 'js', 'wasm', 'pck', 'png', 'icon.png', 'apple-touch-icon.png',
@@ -711,6 +711,7 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
   const devSessions = new Map();
   const sessionCookie = (token, maxAge) =>
     `crittercards_dev=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${onRender ? '; Secure' : ''}`;
+  const release = process.env.RENDER_GIT_COMMIT || 'local';
   let devFailures = 0;
   let devRetryAt = 0;
   const digest = (value) => createHash('sha256').update(value).digest();
@@ -786,6 +787,18 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
           return;
         }
         throw new RequestError(404, 'Page not found.');
+      }
+      if (pathname === '/release.mjs' && request.method === 'GET') {
+        response.writeHead(200, {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        }).end(`import { watchForRelease } from '/release-notice.mjs'; watchForRelease(${JSON.stringify(release)});`);
+        return;
+      }
+      if (pathname === '/api/version' && request.method === 'GET') {
+        sendJson(response, 200, { release });
+        return;
       }
       if (!pathname.startsWith('/api/')) {
         await serveStatic(request, response, pathname);
