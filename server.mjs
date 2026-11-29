@@ -25,7 +25,7 @@ const hourSoundtrackDownload = `/downloads/${hourSoundtrackFile}`;
 const enchantedWoodsAlbum = '/assets/crittercards-enchanted-woods-album.zip';
 const staticFiles = new Set([
   '/index.html', '/soundtrack.html', '/styles.css', '/app.mjs', '/dev-box.mjs', '/game.mjs', '/transport.mjs',
-  '/audio.mjs', '/solo-progress.mjs', '/combat-input.mjs', '/combat-effects.mjs', '/data.mjs', '/storage.mjs', '/view-state.mjs', '/views.mjs',
+  '/audio.mjs', '/solo-progress.mjs', '/combat-input.mjs', '/combat-effects.mjs', '/data.mjs', '/storage.mjs', '/view-state.mjs', '/views.mjs', '/godot-loader.mjs',
   '/assets/crittercards-soundtrack.zip', enchantedWoodsAlbum,
   '/godot-client.html', '/godot-client.css', '/godot-client.mjs', '/godot-models.mjs',
   '/tutorial.css', '/tutorial.mjs',

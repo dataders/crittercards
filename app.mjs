@@ -12,6 +12,7 @@ import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloPro
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
+import { watchGodotLoad } from './godot-loader.mjs';
 import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
 import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
@@ -42,9 +43,7 @@ function useBrowserCombatControls() {
 }
 compactCombat.addEventListener('change', () => render());
 let godotDelivery;
-let godotLoadTimer;
-let godotLoadWatchdog;
-let godotLoadObserver;
+let stopGodotLoadWatch;
 let godotLoadSlow = false;
 let godotLoadFailed = false;
 let godotAim = null;
@@ -1468,10 +1467,8 @@ function godotRunModel(state, seat = godotSceneSeat(state)) {
 }
 
 function clearGodotLoadWatch() {
-  clearTimeout(godotLoadTimer);
-  clearTimeout(godotLoadWatchdog);
-  godotLoadObserver?.disconnect();
-  godotLoadObserver = undefined;
+  stopGodotLoadWatch?.();
+  stopGodotLoadWatch = undefined;
   godotLoadSlow = false;
 }
 
@@ -1480,38 +1477,6 @@ function failGodotLoad() {
   godotLoadFailed = true;
   render();
 }
-
-function resetGodotLoadWatchdog() {
-  clearTimeout(godotLoadWatchdog);
-  godotLoadWatchdog = setTimeout(failGodotLoad, 60_000);
-}
-
-// The same-origin Godot Web loader updates #status-progress while downloading
-// and writes #status-notice on a terminal startup error.
-godotFrame.addEventListener('load', () => {
-  godotLoadObserver?.disconnect();
-  if (!godotFrame.hasAttribute('src') || godotDelivery || godotLoadFailed) return;
-  const document = godotFrame.contentDocument;
-  const progress = document?.getElementById('status-progress');
-  const notice = document?.getElementById('status-notice');
-  if (!progress && !notice) return;
-  let downloaded = 0;
-  const observeLoader = () => {
-    if (notice?.textContent.trim()) {
-      failGodotLoad();
-      return;
-    }
-    const bytes = Number(progress?.getAttribute('value'));
-    if (bytes > downloaded) {
-      downloaded = bytes;
-      resetGodotLoadWatchdog();
-    }
-  };
-  godotLoadObserver = new MutationObserver(observeLoader);
-  if (progress) godotLoadObserver.observe(progress, { attributeFilter: ['value'] });
-  if (notice) godotLoadObserver.observe(notice, { childList: true });
-  observeLoader();
-});
 
 function updateGodotBattle(state, primary) {
   godotFrame.hidden = !primary;
@@ -1524,12 +1489,14 @@ function updateGodotBattle(state, primary) {
     return;
   }
   if (!godotFrame.hasAttribute('src')) {
+    stopGodotLoadWatch = watchGodotLoad(godotFrame, {
+      onSlow() {
+        godotLoadSlow = true;
+        if (!useBrowserCombatControls()) render();
+      },
+      onFailure: failGodotLoad,
+    });
     godotFrame.src = '/godot-preview/';
-    godotLoadTimer = setTimeout(() => {
-      godotLoadSlow = true;
-      if (!useBrowserCombatControls()) render();
-    }, 12_000);
-    resetGodotLoadWatchdog();
   }
   const seat = godotSceneSeat(state);
   const runKey = [state.runId, state.encounter, state.phase].join(':');
