@@ -120,6 +120,8 @@ export function validateSavedRun(saved) {
       (state.recruitedMutations !== undefined && (!isList(state.recruitedMutations, (keys) =>
         isList(keys, (key) => Boolean(parseRecruitKey(key)?.mutation)) && keys.length === new Set(keys).size) ||
         state.recruitedMutations.length !== players.length)) ||
+      (state.mutationFinds !== undefined && !isList(state.mutationFinds, (find) =>
+        isRecord(find) && isCount(find.encounter) && find.encounter < TRAIL.length && Boolean(parseRecruitKey(find.key)?.mutation))) ||
       (state.mutationSeed !== undefined && (!isCount(state.mutationSeed) || state.mutationSeed > 0xffffffff)) ||
       !isCount(state.gold) || !isCount(state.seed) || (state.runId !== undefined && typeof state.runId !== 'string') ||
       !isList(state.log, (line) => typeof line === 'string') ||

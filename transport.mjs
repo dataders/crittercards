@@ -63,6 +63,7 @@ function connect(data) {
 
   const room = {
     ...initial,
+    clockOffset: initial.serverNow === undefined ? 0 : initial.serverNow - Date.now(),
     token,
     async act(action) {
       const before = latest;
@@ -85,7 +86,9 @@ function connect(data) {
           const sameRematch = action.type === 'rematch' && before.state?.phase === 'duelResult' &&
             latest.state?.phase === 'duelResult' && before.state.runId === latest.state.runId &&
             before.rematch[seat] === latest.rematch[seat];
-          if (!sameSetup && !sameDraft && !sameCamp && !sameRematch) throw error;
+          const sameSurrender = action.type === 'surrender' && latest.state?.phase === 'combat' &&
+            before.state?.runId === latest.state.runId;
+          if (!sameSetup && !sameDraft && !sameCamp && !sameRematch && !sameSurrender) throw error;
         }
       }
     },
@@ -135,6 +138,7 @@ function connect(data) {
     if (snapshot.revision > latest.revision) {
       latest = snapshot;
       Object.assign(room, snapshot);
+      if (snapshot.serverNow !== undefined) room.clockOffset = snapshot.serverNow - Date.now();
       subscription?.onSnapshot?.(latest);
     } else if (recovered) {
       subscription?.onSnapshot?.(latest);

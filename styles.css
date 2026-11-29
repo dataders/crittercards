@@ -741,6 +741,15 @@ body:not([data-battle-area])::before {
   padding: .25rem;
 }
 .godot-aim-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.duel-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .75rem;
+  padding: .25rem .5rem;
+  font-size: .85rem;
+}
+.duel-status time { font-variant-numeric: tabular-nums; }
 .godot-battle-log {
   position: relative;
   margin: .15rem .25rem;

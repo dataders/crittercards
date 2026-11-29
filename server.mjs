@@ -161,6 +161,11 @@ function snapshot(room, seat) {
     duel: room.duel === true,
     joined: [true, Boolean(room.tokens[1] || room.bot)],
     bot: room.bot === true,
+    ...(room.duel ? {
+      balanced: room.balanced === true, bestOfThree: room.bestOfThree === true,
+      seriesScore: room.bestOfThree ? seriesScore(room) : null,
+      serverNow: Date.now(),
+    } : {}),
     picks: room.picks,
     companions: room.companions,
     deck: room.decks[seat],
@@ -211,8 +216,16 @@ function validateCritter(critterId) {
   }
 }
 
+function seriesScore(room) {
+  const score = [...(room.seriesWins ?? [0, 0])];
+  if (room.state?.phase === 'duelResult') score[room.state.winner] += 1;
+  return score;
+}
+
 function startDuel(room) {
-  room.state = createDuel([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions);
+  room.state = createDuel([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, Date.now(), {
+    firstSeat: room.seriesNextFirst, balanced: room.balanced === true,
+  });
   room.state.runId = randomBytes(16).toString('hex');
   delete room.rematch;
 }
@@ -230,6 +243,11 @@ function takeAction(room, seat, action) {
       room.rematch ??= [null, room.bot ? 'keep' : null];
       room.rematch[seat] = action.choice;
       if (!room.rematch.every(Boolean)) return;
+      if (room.bestOfThree) {
+        const score = seriesScore(room);
+        room.seriesWins = score.includes(2) ? [0, 0] : score;
+        room.seriesNextFirst = score.includes(2) ? undefined : 1 - room.state.firstSeat;
+      }
       if (room.rematch.every((choice) => choice === 'keep')) {
         startDuel(room);
       } else {
@@ -248,6 +266,16 @@ function takeAction(room, seat, action) {
     } catch (error) {
       throw new RequestError(400, error.message);
     }
+    return;
+  }
+
+  if (action.type === 'duelOptions') {
+    if (!room.duel || seat !== 0 || room.publicMatch || room.seriesWins?.some(Boolean) ||
+        typeof action.balanced !== 'boolean' || typeof action.bestOfThree !== 'boolean') {
+      throw new RequestError(400, 'Only the friend-room host can set duel options before a series.');
+    }
+    room.balanced = action.balanced;
+    room.bestOfThree = action.bestOfThree;
     return;
   }
 
@@ -326,10 +354,18 @@ function advanceBot(room, now) {
   if (!action) return;
   const previous = room.state;
   room.state = applyAction(previous, action);
+  updateDuelClock(room, previous, now);
   room.revision += 1;
   room.updatedAt = now;
   room.nextBotMoveAt = now + 600;
   recordCombatRevision(room, 1, previous);
+}
+
+function updateDuelClock(room, previous, now) {
+  if (room.duel && room.state?.phase === 'combat' &&
+      (previous?.phase !== 'combat' || previous.activePlayer !== room.state.activePlayer)) {
+    room.state.turnDeadline = now + 60000;
+  }
 }
 
 async function serveStatic(request, response, pathname) {
@@ -518,9 +554,17 @@ export function createGameServer() {
       }
 
       const seat = authenticate(room, request);
+      if (room.duel && room.state?.phase === 'combat' && now >= room.state.turnDeadline) {
+        room.state = applyAction(room.state, { type: 'surrender', player: room.state.activePlayer });
+        room.state.duelEnd = 'timeout';
+        room.revision += 1;
+        room.updatedAt = now;
+      }
       const currentState = advanceDuelFlip(room.state, now);
       if (currentState !== room.state) {
+        const previous = room.state;
         room.state = currentState;
+        updateDuelClock(room, previous, now);
         room.revision += 1;
         room.updatedAt = now;
         if (room.bot) room.nextBotMoveAt = now + 600;
@@ -540,6 +584,7 @@ export function createGameServer() {
         }
         const previous = room.state;
         takeAction(room, seat, body.action);
+        updateDuelClock(room, previous, now);
         room.updatedAt = now;
         room.revision += 1;
         recordCombatRevision(room, seat, previous);
