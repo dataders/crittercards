@@ -653,7 +653,7 @@ function lobby() {
           ${waitingForPublicMatch(room) ? button('Leave queue', 'leave-queue', { disabled: ui.pending }) : ''}
           <span class="muted">${room.bot ? `Bot ${room.duel ? 'opponent' : 'teammate'} · ${escape(CRITTERS[room.picks[1]].name)}` : `${room.publicMatch ? 'Public match · ' : ''}${room.joined[1] ? 'Both players joined' : 'Waiting for Player 2'}`} · You are ${playerName(room.seat)}</span>
         </div>${recoveryControls(room)}` : ''}
-      ${room?.duel ? `<p>${room.publicMatch ? (room.joined[1] ? 'Opponent found. Choose your fighter.' : 'Waiting for another player in the 1v1 queue.') : 'Share the invite with a friend, then each choose a fighter.'} The fighter who goes second starts each round with 10 Block.</p>` : ''}
+      ${room?.duel ? `<p>${room.publicMatch ? (room.joined[1] ? 'Opponent found. Choose your fighter.' : 'Waiting for another player in the 1v1 queue.') : 'Share the invite with a friend, then each choose a fighter.'} The fighter who goes second gets 10 Block before the opening turn.</p>` : ''}
       ${room?.duel && !room.publicMatch ? `<div class="turn-actions" aria-label="Duel rules">
         ${room.seat === 0 && !room.seriesScore?.some(Boolean) ? `
           ${button(room.bestOfThree ? 'Best of 3' : 'Single duel', 'duel-format', { disabled: ui.pending })}
@@ -1106,7 +1106,7 @@ function duelFlipScreen(state, animate) {
     <h1 id="duel-flip-title" tabindex="-1">${alternates ? 'First turn switches' : 'Coin flip'}</h1>
     ${alternates ? '' : `<div class="duel-coin${animate ? ' duel-coin-flip' : ''}" aria-hidden="true">${face === 'Heads' ? 'H' : 'T'}</div>`}
     <p class="duel-flip-result">${alternates ? '' : `<strong>${face}!</strong> `}${escape(fighter(first))} goes first.</p>
-    <p>${escape(fighter(1 - first))} goes second and starts each round with 10 Block.</p>
+    <p>${escape(fighter(1 - first))} goes second and gets 10 Block before the opening turn.</p>
     <p role="status">Combat starts automatically.</p>
   </section>`;
 }
@@ -1574,7 +1574,11 @@ function render() {
     : lobby();
   const saveControl = state && !state.daily && (!state.duel || state.practiceBot) && !['victory', 'defeat', 'duelResult'].includes(state.phase)
     ? `<div class="save-controls">${button('Save game', 'save', { disabled: ui.pending })}<span class="muted">Saved in this browser${ui.room ? ' · resumes on one screen' : ''}</span></div>` : '';
-  const nextToolsMarkup = saveControl + (state ? recoveryControls(ui.room) : '');
+  const compactTools = primaryGodot && compactCombat.matches ? `
+    ${button('Use browser combat controls', 'toggle-godot-controls', { style: 'ghost' })}
+    ${button('Inspect hand', 'view-battle-deck', { style: 'ghost', data: `data-seat="${combatSeat(state, ui.room)}" data-id="hand" aria-haspopup="dialog"` })}
+    ${godotBattleLog(state)}` : '';
+  const nextToolsMarkup = saveControl + (state ? recoveryControls(ui.room) : '') + compactTools;
   if (nextToolsMarkup !== runToolsMarkup) {
     runTools.innerHTML = nextToolsMarkup;
     runToolsMarkup = nextToolsMarkup;
@@ -2158,7 +2162,7 @@ function renderBattleCards(state) {
 battleDeck.addEventListener('close', () => {
   if (battleDeck.open) return;
   const { seat, kind } = battleCardsView;
-  const trigger = game.querySelector(`[data-do="view-battle-deck"][data-id="${kind}"][data-seat="${seat}"]`);
+  const trigger = document.querySelector(`[data-do="view-battle-deck"][data-id="${kind}"][data-seat="${seat}"]`);
   const nextFocus = trigger ?? game.querySelector(`[data-pile="${kind}"]`)
     ?? game.querySelector('.combat-info summary')
     ?? game.querySelector('.game-stage button:not(:disabled)');
@@ -2241,7 +2245,11 @@ document.addEventListener('click', async (event) => {
   if (action === 'aim-godot-target' && godotMode) return window.crittercardsGodot.input('target', index);
   if (action === 'toggle-godot-controls' || action === 'retry-godot' || action === 'cancel-godot-aim') {
     godotAim = null;
-    if (action === 'toggle-godot-controls') combatControlPreference = !useBrowserCombatControls();
+    if (action === 'toggle-godot-controls') {
+      combatControlPreference = !useBrowserCombatControls();
+      const menu = control.closest('.game-menu');
+      if (menu) menu.open = false;
+    }
     if (action === 'retry-godot') {
       godotLoadFailed = false;
       combatControlPreference = false;

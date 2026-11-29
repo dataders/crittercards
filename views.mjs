@@ -392,6 +392,7 @@ export function cardReveal(newCards) {
 }
 
 export const battleCardViews = {
+  hand: { key: 'hand', label: 'hand', summary: 'Read the full effects of the cards in your hand.' },
   deck: { key: 'deck', label: 'deck', summary: 'All cards in this deck, including your hand, draw pile, and discard pile.' },
   draw: { key: 'drawPile', label: 'draw pile', summary: 'Cards available to draw, listed by name.' },
   discard: { key: 'discardPile', label: 'discard pile', summary: 'Cards here are shuffled back into the draw pile when you need to draw and it is empty.' },

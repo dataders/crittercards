@@ -379,12 +379,12 @@ export function advanceDuelFlip(state, now) {
   if (state?.phase !== 'duelFlip' || now < state.startsAt) return state;
   const next = structuredClone(state);
   next.phase = 'combat';
+  next.players[1 - next.firstSeat].block = 10;
   beginDuelTurn(next, next.firstSeat);
   return next;
 }
 
 function beginDuelTurn(state, seat) {
-  if (seat === state.firstSeat) state.players[1 - seat].block = 10;
   const player = state.players[seat];
   if (player.poison > 0) {
     const damage = Math.min(player.hp, player.poison);
