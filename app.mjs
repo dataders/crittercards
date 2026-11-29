@@ -48,6 +48,7 @@ let godotAim = null;
 let godotTurn;
 let godotRunKey;
 let godotRecoveryOpen = false;
+let godotShopSeat = 0;
 const nativeCampaignPhases = new Set(['combat', 'route', 'camp', 'shop', 'reward']);
 let godotAutosave = false;
 const closeEffectHelp = createEffectHelp(game, document.querySelector('#effect-tooltip'));
@@ -1451,12 +1452,14 @@ function animateCombatMotion(motion) {
 function godotSceneSeat(state) {
   if (state.phase === 'combat') return combatSeat(state, ui.room);
   if (ui.room) return ui.room.seat;
+  if (state.phase === 'shop') return godotShopSeat;
   const decisions = state.phase === 'reward' ? state.rewardPicks : state.phase === 'camp' ? state.campChoices : [];
   return Math.max(0, decisions.findIndex((choice) => !choice));
 }
 
 function godotRunModel(state, seat = godotSceneSeat(state)) {
   return buildRunUI(state, {
+    sharedScreen: !ui.room && state.players.length === 2,
     seat, pending: ui.pending, status: ui.error || (ui.notice === 'Saved game loaded.' ? '' : ui.notice),
     recruits: state.phase === 'reward' ? availableRecruits(state, seat) : [],
     selections: { perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat], cardId: ui.drafts[seat], recruit: ui.recruitSelections[seat] },
@@ -1561,10 +1564,15 @@ function godotUiAction(state, action, payload) {
       recruitId: selected?.id ?? null, recruitMutation: selected?.mutation ?? null });
   }
   const [kind, id] = action.split(':');
-  if (kind === 'route') return dispatch({ type: 'route', player, routeId: id });
+  if (kind === 'shop-seat') {
+    godotShopSeat = Number(id);
+    render();
+    return;
+  }
+  if (kind === 'route') return dispatch({ type: 'route', player: ui.room ? player : 0, routeId: id });
   if (kind === 'buy') return dispatch({ type: 'buy', player, cardId: id });
   if (kind === 'buy-potion') return dispatch({ type: 'buyPotion', player, potionId: id });
-  if (kind === 'leave-shop') return dispatch({ type: 'leaveShop', player });
+  if (kind === 'leave-shop') return dispatch({ type: 'leaveShop', player: ui.room ? player : 0 });
   if (kind === 'remove' && state.phase === 'shop') return dispatch({ type: 'removeCard', player, cardIndex: Number(id) });
   if (['heal', 'upgrade', 'remove'].includes(kind)) {
     return dispatch({ type: 'camp', player, choice: kind, ...(id !== undefined ? { cardIndex: Number(id) } : {}) });
@@ -1766,6 +1774,7 @@ function render() {
 }
 
 function acceptState(state, previous) {
+  if (state?.phase === 'shop' && (previous?.phase !== 'shop' || previous.encounter !== state.encounter)) godotShopSeat = 0;
   const acquisitions = potionAcquisitions(state, previous);
   if (acquisitions.length) {
     potionAlert.textContent = acquisitions.join(' ');
