@@ -182,6 +182,15 @@
       <p id="share-status" class="muted" role="status"></p>
     </div>
   </dialog>
+  <aside class="release-notice" id="release-notice" aria-label="Game update" hidden>
+    <p role="status">A Crittercards update is ready. Refresh to get the latest version.</p>
+    <p>Save your run before refreshing. If you’re hosting online co-op, copy the room recovery code if available.</p>
+    <div class="release-actions">
+      <button class="button button-primary" type="button" id="release-refresh">Refresh now</button>
+      <button class="button button-ghost" type="button" id="release-later">Later</button>
+    </div>
+  </aside>
+  <script type="module" src="/release.mjs"></script>
   <script type="module" src="app.mjs"></script>
 </body>
 </html>

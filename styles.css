@@ -1895,3 +1895,19 @@ body:not([data-battle-area])::before {
 }
 
 .game-menu-panel .godot-battle-log ol { position: static; }
+
+.release-notice:not([hidden]) {
+  position: fixed;
+  z-index: 30;
+  top: max(.75rem, env(safe-area-inset-top));
+  right: max(.75rem, env(safe-area-inset-right));
+  width: min(24rem, calc(100% - 1.5rem));
+  padding: .8rem 1rem;
+  border: 1px solid var(--action-line);
+  border-radius: .65rem;
+  background: var(--forest-deep);
+  box-shadow: 0 .8rem 2rem #08110caa;
+}
+.release-notice p { margin: 0 0 .55rem; }
+.release-notice p:first-child { font-weight: 700; }
+.release-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
