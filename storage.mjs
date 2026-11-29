@@ -102,6 +102,15 @@ export function validateSavedRun(saved) {
   if (!isRecord(saved) || saved.version !== 1 || !isRecord(saved.state)) return false;
   const { state } = saved;
   const { phase, encounter, players, enemies, path } = state;
+  if (state.practiceBot || state.duel) {
+    return state.practiceBot === true && state.duel === true && phase === 'combat' && encounter === 0 && isCount(state.seed) &&
+      typeof state.runId === 'string' && [0, 1].includes(state.activePlayer) &&
+      [0, 1].includes(state.firstSeat) && isCount(state.round) && state.round > 0 &&
+      Array.isArray(players) && players.length === 2 && players.every(validPlayer) &&
+      players.every((player) => player.hp > 0 && (player.practiceOpening === undefined ||
+        (isCount(player.practiceOpening?.block) && isCount(player.practiceOpening?.energy)))) &&
+      isList(state.log, (line) => typeof line === 'string');
+  }
   if (!savePhases.has(phase) || !isCount(encounter) || encounter >= TRAIL.length ||
       !Array.isArray(players) || ![1, 2].includes(players.length) || !players.every(validPlayer) ||
       !players.some(({ hp }) => hp > 0) ||

@@ -275,7 +275,7 @@ function companionControl(player, canAct, pending, solo, skin) {
 }
 
 export function combatSeat(state, room) {
-  return (state.simultaneous || state.duel) && room ? room.seat : state.activePlayer;
+  return state.practiceBot ? 0 : (state.simultaneous || state.duel) && room ? room.seat : state.activePlayer;
 }
 
 export function combatTurn(state, seat) {
@@ -312,7 +312,7 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
   const canTap = playableCards.some((id) => CARDS[id].target !== 'enemy');
   const partnerName = other && CRITTERS[other.critterId].name;
   const waiting = state.simultaneous || state.duel ? `Waiting for ${partnerName}` : `Waiting for ${name}`;
-  const turnTitle = room ? canAct ? `Your turn as ${name}` : waiting : `${name}’s turn`;
+  const turnTitle = room || state.practiceBot ? canAct ? `Your turn as ${name}` : waiting : `${name}’s turn`;
   const waitingInstructions = state.simultaneous && player.hp > 0
     ? 'You ended your turn. Your partner can keep playing.'
     : 'You can look at the rivals while you wait.';

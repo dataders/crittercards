@@ -441,6 +441,12 @@ dialog {
   box-shadow: 0 1.5rem 4rem #050b08a8;
 }
 dialog::backdrop { background: #07120cca; }
+#dev-tools { width: min(calc(100% - 1.5rem), 47rem); }
+#dev-actions:not([hidden]) { display: grid; gap: .75rem; }
+#dev-actions details { border: 1px solid var(--line); border-radius: .55rem; padding: .65rem; }
+#dev-actions details[open] summary { margin-bottom: .65rem; }
+#dev-actions input[type="number"] { max-inline-size: 8rem; }
+#dev-actions textarea { max-inline-size: 100%; }
 .battle-deck-content { padding: clamp(1rem, 4vw, 1.5rem); }
 .battle-deck-content .section-heading { margin-top: 0; }
 .battle-deck-cards { display: grid; gap: .65rem; margin-top: 1rem; }
