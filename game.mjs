@@ -251,7 +251,7 @@ function beginEncounter(state, startingRound = 1) {
   beginRound(state);
 }
 
-export function jumpDevBattle(previous, level, round) {
+export function jumpDevBattle(previous, level, round, { scene = 'combat', enemy } = {}) {
   if (!Number.isInteger(level) || level < 1 || level > TRAIL.length ||
       !Number.isInteger(round) || round < 1 || round > 2147483647) {
     throw new Error(`Choose a level from 1 to ${TRAIL.length} and a positive round.`);
@@ -259,13 +259,29 @@ export function jumpDevBattle(previous, level, round) {
   const state = structuredClone(previous ?? createRun(['fox']));
   const encounter = level - 1;
   state.encounter = encounter;
-  state.path = Array.from({ length: level }, (_, index) =>
-    index === encounter ? 'steady' : state.path[index] ?? 'steady');
+  state.path = Array.from({ length: encounter }, (_, index) => state.path[index] ?? 'steady');
   delete state.mysteryReward;
+  delete state.practiceEnemy;
+  delete state.duel;
+  delete state.practiceBot;
   if (state.players.every(({ hp }) => hp <= 0)) {
     for (const player of state.players) player.hp = player.maxHp;
   }
+  if (scene === 'merchant' || scene === 'camp') {
+    state.phase = 'route';
+    state.enemies = [];
+    if (scene === 'merchant') state.visitedShops = state.visitedShops.filter((index) => index !== encounter);
+    else state.visitedCamps = (state.visitedCamps ?? []).filter((index) => index !== encounter);
+    chooseRoute(state, { player: 0, routeId: scene });
+    return state;
+  }
+  state.path.push('steady');
+  if (enemy) state.practiceEnemy = { ...enemy, encounter };
   beginEncounter(state, round);
+  if (scene === 'reward') {
+    for (const rival of state.enemies) Object.assign(rival, { hp: 0, intent: null });
+    finishEncounter(state);
+  }
   return state;
 }
 
@@ -355,6 +371,11 @@ function beginDuelTurn(state, seat) {
     }
   }
   Object.assign(player, { block: 0, energy: TURN_ENERGY, companionUsed: false });
+  if (player.practiceOpening) {
+    const { block, energy } = player.practiceOpening;
+    Object.assign(player, { block, energy });
+    delete player.practiceOpening;
+  }
   drawHand(state, player);
   startTurn(state, seat);
 }
@@ -721,6 +742,13 @@ function finishTurn(state, playerIndex) {
   player.discardPile.push(...player.hand);
   player.hand = [];
   player.energy = 0;
+  if (player.hp > 0 && player.poison > 0) {
+    const damage = Math.min(player.hp, player.poison);
+    player.hp -= damage;
+    player.poison -= 1;
+    log(state, `${critterName(player)} loses ${damage} HP to Poison.`);
+    if (checkPackDefeat(state)) return;
+  }
 
   if (state.simultaneous) {
     state.endedTurns[playerIndex] = true;

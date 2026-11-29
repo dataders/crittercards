@@ -67,10 +67,47 @@
         <button class="button button-secondary" type="button" id="dev-unlock-all">Unlock all animals and mutations</button>
       </form>
       <form id="dev-jump" class="form-row">
+        <label class="field">Screen <select name="scene"><option value="combat">Battle</option><option value="boss">Boss battle</option><option value="merchant">Merchant</option><option value="camp">Camp</option><option value="reward">Reward screen</option></select></label>
         <label class="field">Level <input name="level" type="number" required min="1" max="60" step="1" value="1"></label>
         <label class="field">Round <input name="round" type="number" required min="1" max="2147483647" step="1" value="1"></label>
-        <button class="button button-primary">Jump to battle</button>
+        <button class="button button-primary">Jump to screen</button>
       </form>
+      <details>
+        <summary>Practice battle</summary>
+        <form id="dev-practice" class="form-row">
+          <label class="field">Fighter <select name="fighter" required></select></label>
+          <label class="field">Opponent <select name="opponent" required></select></label>
+          <label class="field">Starting HP <input name="hp" type="number" min="1" max="999" placeholder="Full"></label>
+          <label class="field">Energy <input name="energy" type="number" min="0" max="99" value="3" required></label>
+          <label class="field">Block <input name="block" type="number" min="0" max="999" value="0" required></label>
+          <button class="button button-primary">Start practice</button>
+        </form>
+      </details>
+      <details>
+        <summary>Combat effects</summary>
+        <form id="dev-effects" class="form-row">
+          <label class="field">Target <select name="target" required></select></label>
+          <label class="field">Effect <select name="effect"><option value="vulnerable">Vulnerable</option><option value="frail">Frail</option><option value="poison">Poison</option><option value="block">Block</option></select></label>
+          <label class="field">Amount <input name="amount" type="number" min="0" max="999" value="1" required></label>
+          <button class="button button-secondary">Set effect</button>
+        </form>
+      </details>
+      <details>
+        <summary>Battle replay</summary>
+        <form id="dev-replay" class="form-row">
+          <label class="field">Battle code <textarea name="code" rows="2" spellcheck="false"></textarea></label>
+          <button class="button button-secondary" id="dev-copy-battle" type="button">Copy battle code</button>
+          <button class="button button-primary">Load battle code</button>
+        </form>
+      </details>
+      <details>
+        <summary>Save checkpoint</summary>
+        <p>Back up your collection, progress, and current run in this browser.</p>
+        <div class="form-row">
+          <button class="button button-secondary" id="dev-save-checkpoint" type="button">Create checkpoint</button>
+          <button class="button button-secondary" id="dev-restore-checkpoint" type="button">Restore checkpoint</button>
+        </div>
+      </details>
       </div>
       <p id="dev-tools-status" role="status"></p>
     </section>

@@ -992,7 +992,10 @@ export function isEliteRoute(route) {
 export const SKIP_FIGHT_ROUTE = 'skip-fight';
 
 export function getEncounter(state) {
-  return TRAIL[state.encounter].find((route) => route.id === state.path[state.encounter]);
+  const route = TRAIL[state.encounter].find((route) => route.id === state.path[state.encounter]);
+  if (state.practiceEnemy?.encounter !== state.encounter) return route;
+  const enemy = TRAIL[state.practiceEnemy.level]?.find(({ id }) => id === state.practiceEnemy.route)?.enemies[state.practiceEnemy.index];
+  return route && enemy ? { ...route, name: enemy.name, enemies: [{ ...enemy, briarHealer: undefined }] } : route;
 }
 
 export function rivalHealth(enemy, encounter, playerCount) {
