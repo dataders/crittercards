@@ -33,7 +33,7 @@ Everyone starts with 15 cards. Twelve are shared, including Claw Strike, Hold Fa
 
 The [main game](/) uses Godot combat. [Classic combat](/classic) uses the same saves and co-op rooms. See the [Godot setup and build notes](spikes/godot-card-framework/README.md).
 
-The daily leaderboard verifies each result by replaying its actions. Set `CRITTERCARDS_LEADERBOARD_FILE` to a file in an existing writable persistent directory to keep scores across restarts. On Render, use a path on a mounted persistent disk, such as `/var/data/crittercards-leaderboard.json`.
+The daily leaderboard verifies each result by replaying its actions. The all-time board keeps each player's best verified score across dates. Set `CRITTERCARDS_LEADERBOARD_FILE` to a file in an existing writable persistent directory to keep both boards across restarts. On Render, use a path on a mounted persistent disk, such as `/var/data/crittercards-leaderboard.json`.
 
 
 Solo trail goals track your personal best, clearing Act I, three trial wins in a single run, and a full clear. Progress stays in your browser. A solo animal can aim its own special move once per round for free. After a solo run, **Run again with this team** returns you to setup with the familiar and companion preselected. The next run uses a fresh seed.

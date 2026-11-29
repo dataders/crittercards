@@ -114,8 +114,11 @@
   </dialog>
   <dialog id="daily-board" aria-labelledby="daily-board-title">
     <section class="lobby-panel">
-      <div class="section-heading"><h2 id="daily-board-title">Daily leaderboard</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
-      <p>Today's top 100 scores across Crittercards.</p>
+      <div class="section-heading"><h2 id="daily-board-title">Leaderboards</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <div class="turn-actions" aria-label="Leaderboard period">
+        <button type="button" id="board-daily" class="button button-secondary" aria-pressed="true">Daily</button>
+        <button type="button" id="board-all-time" class="button button-secondary" aria-pressed="false">All-time</button>
+      </div>
       <p id="daily-board-status" role="status"></p>
       <ol id="daily-board-scores"></ol>
       <form class="form-row" id="daily-board-score" hidden>
