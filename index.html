@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#13231e">
   <meta name="description" content="A co-op deckbuilding roguelite set in a mythic woodland.">
   <meta property="og:type" content="website">
@@ -19,6 +19,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="/tutorial.css">
 </head>
 <body>
   <div class="app-shell">
@@ -31,64 +32,193 @@
         <summary class="button button-ghost">Menu</summary>
         <div class="game-menu-panel">
         <div id="run-tools"></div>
-        <button class="button button-ghost" id="music-toggle" type="button" data-do="music" aria-pressed="false">Music</button>
+        <button class="button button-ghost" id="music-toggle" type="button" data-do="music" aria-pressed="false">Music <span aria-hidden="true">· <span data-music-state>Off</span></span></button>
         <a class="button button-ghost" href="soundtrack.html" target="_blank" rel="noopener" data-do="open-soundtrack" aria-label="Soundtrack (opens in a new tab)">Soundtrack</a>
+        <a class="button button-ghost" id="game-version-link" href="/classic">Classic version</a>
         <button class="button button-secondary" type="button" data-do="share-game">Share game</button>
+        <button class="button button-ghost" type="button" data-do="mutation-index" aria-haspopup="dialog">Mutation index</button>
         <button class="button button-ghost" type="button" data-do="rules">How to play</button>
+        <a class="button button-ghost" href="/godot-preview/licenses/card-art.txt" target="_blank" rel="noopener">Card art credits</a>
+        <button class="button button-ghost" type="button" data-do="combat-lesson">Combat practice</button>
+        <button class="button button-ghost" type="button" data-do="friends">Friends</button>
+        <button class="button button-ghost" type="button" data-do="save-backup">Save backup</button>
+        <button class="button button-ghost" id="open-dev-box" type="button" data-do="dev-tools" aria-haspopup="dialog" hidden>Dev Box</button>
         </div>
       </details>
     </header>
-    <main class="game-main" id="game"></main>
+    <main class="game-main" id="game">
+      <iframe id="godot-battle" title="Crittercards game" hidden></iframe>
+    </main>
   </div>
+  <div id="effect-tooltip" class="effect-tooltip" aria-hidden="true" hidden></div>
   <audio id="soundtrack" preload="none" loop></audio>
+  <dialog id="dev-tools" aria-labelledby="dev-tools-title">
+    <section class="lobby-panel">
+      <div class="form-row">
+        <h2 id="dev-tools-title">Dev Box</h2>
+        <form method="dialog"><button class="button button-ghost">Close</button></form>
+      </div>
+      <form id="dev-login" class="form-row">
+        <label class="field">Password <input name="password" type="password" required autocomplete="current-password" autofocus></label>
+        <button class="button button-primary">Unlock Dev Box</button>
+      </form>
+      <div id="dev-actions" hidden>
+      <p>Unlocks and jumps apply to your regular game.</p>
+      <form id="dev-unlock" class="form-row">
+        <label class="field">Animal <select name="animal" required></select></label>
+        <label class="field">Mutation <select name="mutation"><option value="">Animal only</option></select></label>
+        <button class="button button-secondary">Unlock selection</button>
+        <button class="button button-secondary" type="button" id="dev-unlock-all">Unlock all animals and mutations</button>
+      </form>
+      <form id="dev-jump" class="form-row">
+        <label class="field">Screen <select name="scene"><option value="combat">Battle</option><option value="route">Level action menu</option><option value="boss">Boss battle</option><option value="merchant">Merchant</option><option value="mystery">? Mystery</option><option value="camp">Camp</option><option value="reward">Reward screen</option></select></label>
+        <label class="field">Level <input name="level" type="number" required min="1" max="30" step="1" value="1"></label>
+        <label class="field">Round <input name="round" type="number" required min="1" max="2147483647" step="1" value="1"></label>
+        <button class="button button-primary">Jump to screen</button>
+      </form>
+      <div id="dev-quick-jump" class="turn-actions" aria-label="Quick jumps">
+        <button class="button button-secondary" type="button" id="dev-character-selection">Character selection</button>
+        <button class="button button-secondary" type="button" data-dev-jump="merchant">Next merchant</button>
+        <button class="button button-secondary" type="button" data-dev-jump="mystery">? Mystery</button>
+        <button class="button button-secondary" type="button" data-dev-jump="camp">Next camp</button>
+      </div>
+      <details>
+        <summary>Practice battle</summary>
+        <form id="dev-practice" class="form-row">
+          <label class="field">Fighter <select name="fighter" required></select></label>
+          <label class="field">Opponent <select name="opponent" required></select></label>
+          <label class="field">Starting HP <input name="hp" type="number" min="1" max="999" placeholder="Full"></label>
+          <label class="field">Energy <input name="energy" type="number" min="0" max="99" value="3" required></label>
+          <label class="field">Block <input name="block" type="number" min="0" max="999" value="0" required></label>
+          <button class="button button-primary">Start practice</button>
+        </form>
+      </details>
+      <details>
+        <summary>Combat effects</summary>
+        <form id="dev-effects" class="form-row">
+          <label class="field">Target <select name="target" required></select></label>
+          <label class="field">Effect <select name="effect"><option value="vulnerable">Vulnerable</option><option value="frail">Frail</option><option value="poison">Poison</option><option value="block">Block</option></select></label>
+          <label class="field">Amount <input name="amount" type="number" min="0" max="999" value="1" required></label>
+          <button class="button button-secondary">Set effect</button>
+        </form>
+      </details>
+      <details>
+        <summary>Battle replay</summary>
+        <form id="dev-replay" class="form-row">
+          <label class="field">Battle code <textarea name="code" rows="2" spellcheck="false"></textarea></label>
+          <button class="button button-secondary" id="dev-copy-battle" type="button">Copy battle code</button>
+          <button class="button button-primary">Load battle code</button>
+        </form>
+      </details>
+      <details>
+        <summary>Save checkpoint</summary>
+        <p>Back up your collection, progress, and current run in this browser.</p>
+        <div class="form-row">
+          <button class="button button-secondary" id="dev-save-checkpoint" type="button">Create checkpoint</button>
+          <button class="button button-secondary" id="dev-restore-checkpoint" type="button">Restore checkpoint</button>
+        </div>
+      </details>
+      </div>
+      <p id="dev-tools-status" role="status"></p>
+    </section>
+  </dialog>
+  <dialog id="shop-talk" aria-labelledby="shop-talk-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="shop-talk-title">Charlotte</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <p id="shop-talk-reply" class="shop-talk-reply" role="status"></p>
+      <div class="shop-talk-choices">
+        <button type="button" class="button button-secondary" data-do="shop-topic" data-id="charlotte">Tell me about yourself</button>
+        <button type="button" class="button button-secondary" data-do="shop-topic" data-id="cards">What should I buy?</button>
+        <button type="button" class="button button-secondary" data-do="shop-topic" data-id="rest">Where can I rest?</button>
+        <button type="button" class="button button-secondary" data-do="shop-topic" data-id="mutations">How do I find mutations?</button>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="save-backup" aria-labelledby="save-backup-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="save-backup-title">Save backup</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <p>Move your collection, skins, saved runs, and personal best to another device.</p>
+      <div class="turn-actions"><button type="button" class="button button-primary" id="save-export">Export backup</button></div>
+      <form class="form-row" id="save-import">
+        <label class="field">Backup file <input name="file" type="file" accept=".json,application/json" required></label>
+        <button class="button button-secondary">Import backup</button>
+      </form>
+      <p id="save-backup-status" role="status"></p>
+    </section>
+  </dialog>
+  <dialog id="friends" aria-labelledby="friends-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="friends-title">Friends</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <form id="friends-create" class="form-row">
+        <label class="field">Display name <input name="name" maxlength="24" required></label>
+        <button class="button button-primary">Create friend profile</button>
+      </form>
+      <div id="friends-panel" hidden>
+        <p>Share your friend code <strong id="friend-code"></strong> <button type="button" id="copy-friend-code" class="button button-secondary">Copy</button></p>
+        <form id="friends-request" class="form-row">
+          <label class="field">Their friend code <input name="code" maxlength="8" autocomplete="off" required></label>
+          <button class="button button-primary">Send friend request</button>
+        </form>
+        <div id="friends-lists"></div>
+        <button type="button" id="friends-refresh" class="button button-secondary">Refresh friends</button>
+      </div>
+      <p id="friends-status" role="status"></p>
+    </section>
+  </dialog>
+  <dialog id="whats-new" aria-labelledby="whats-new-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="whats-new-title">What’s new</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <ul class="whats-new-list">
+        <li><strong>Daily Challenge.</strong> Play the same 20-level run as everyone else and beat your personal best.</li>
+        <li><strong>Bot matches.</strong> In either public queue, choose Play with a bot. Public 1v1 keeps looking for a human while you play.</li>
+        <li><strong>Best of 3.</strong> The host can select it in a friend duel room before combat.</li>
+        <li><strong>Friends.</strong> Swap friend codes and accept requests from the Friends panel.</li>
+      </ul>
+    </section>
+  </dialog>
+  <dialog id="combat-lesson" aria-labelledby="combat-lesson-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="combat-lesson-title">Combat practice</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <div id="combat-lesson-stage"></div>
+    </section>
+  </dialog>
+  <dialog id="daily-board" aria-labelledby="daily-board-title">
+    <section class="lobby-panel">
+      <div class="section-heading"><h2 id="daily-board-title">Leaderboards</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
+      <div class="turn-actions" aria-label="Leaderboard period">
+        <button type="button" id="board-daily" class="button button-secondary" aria-pressed="true">Daily</button>
+        <button type="button" id="board-all-time" class="button button-secondary" aria-pressed="false">All-time</button>
+      </div>
+      <p id="daily-board-status" role="status"></p>
+      <ol id="daily-board-scores"></ol>
+      <form class="form-row" id="daily-board-score" hidden>
+        <label class="field">Display name <input name="name" maxlength="24" required></label>
+        <button class="button button-primary">Post today’s result</button>
+      </form>
+    </section>
+  </dialog>
   <dialog id="battle-deck" aria-labelledby="battle-deck-title">
     <div class="battle-deck-content">
-      <div class="section-heading"><h2 id="battle-deck-title">Your deck</h2><form method="dialog"><button class="button button-ghost">Close</button></form></div>
-      <p class="muted">All cards in this deck for the current run, including cards in your hand, draw pile, and discard pile.</p>
+      <div class="section-heading"><h2 id="battle-deck-title">Your deck</h2><form method="dialog"><button class="button button-ghost" autofocus>Close</button></form></div>
+      <p id="battle-deck-summary" class="muted"></p>
       <div id="battle-deck-cards" class="battle-deck-cards"></div>
     </div>
   </dialog>
-  <dialog id="rules" aria-labelledby="rules-title" aria-describedby="tutorial-progress">
-    <div class="lobby-panel tutorial">
-      <div class="tutorial-top"><span class="eyebrow">The Hollow Trail</span><span id="tutorial-progress" class="muted" aria-live="polite"></span></div>
-      <h2 id="rules-title" tabindex="-1">How to play</h2>
-      <div class="tutorial-content" aria-live="polite">
-        <section data-tutorial-step>
-          <h3>Choose your team</h3>
-          <p><strong>Quick start.</strong> Pick a character and begin the trail. Choose a fight, select a rival, play your cards, then end your turn.</p>
-          <p>Choose <strong>Single player</strong> for one character, or <strong>Share a screen</strong> for two. To play on separate screens, find a public match or share a private room code.</p>
-          <p>Pick a cousin or a woodland familiar. Each cousin also chooses a recruited animal companion. Each animal has a special ability it can use for free once per turn, using its own type. Other woodland creatures can be recruited as you play.</p>
-        </section>
-        <section data-tutorial-step hidden>
-          <h3>Build a deck</h3>
-          <p>Choose five cards for each character. You can keep the starting selection or change it. Most characters bring two signature cards. Tito brings one Secret Star per fight.</p>
-          <p>Include at least one attack, and use no more than two copies of any library card. Then choose <strong>Begin the trail</strong>.</p>
-        </section>
-        <section data-tutorial-step hidden>
-          <h3>Choose a path</h3>
-          <p>Pick a fight on the trail map. Hard fights pay more gold. Win the level 3 Hard fight to choose an extra perk for the rest of the run.</p>
-          <p>Merchants sell cards and remove unwanted cards for 30 gold. At camp, each character can heal 30% of maximum health, upgrade a card, or remove a card for 30 gold. Trials offer new rival tactics and a featured draft card. These stops and routes are optional.</p>
-        </section>
-        <section data-tutorial-step hidden>
-          <h3>Play a turn</h3>
-          <p>The rival cards show who you are fighting. Look for <strong>Next move</strong> to see who they’ll hit or how they’ll defend.</p>
-          <p>Drag an attack or other targeted move onto the rival you want to hit. Tap untargeted moves to play them. With a keyboard, press Enter on a targeted move, then use Tab and Enter to choose a rival. If you brought a companion, its move is free once per turn.</p>
-          <p>Each round, draw <strong>5 cards</strong> and usually start with <strong>3 energy</strong>. A card’s number is its cost. An X card spends all remaining energy and repeats once per energy spent. Choose <strong>End turn</strong> when you’re ready.</p>
-          <p>In co-op, both players take a turn before the rivals act. Have your partner attack the same rival you hit most recently to trigger a Bond Strike once per round.</p>
-        </section>
-        <section data-tutorial-step hidden>
-          <h3>Types and effects</h3>
-          <p><strong>Ember beats Grove · Grove beats Tide · Tide beats Stone · Stone beats Ember.</strong> A strong matchup deals 50% more damage. The reverse matchup deals 25% less.</p>
-          <p><strong>Strength</strong> adds attack damage. <strong>Vulnerable</strong> increases the next hit by 50%. <strong>Frail</strong> reduces the next Block gain by 3. The battle screen shows active effects and matchups.</p>
-        </section>
-        <section data-tutorial-step hidden>
-          <h3>Grow and save your run</h3>
-          <p>After a trainer fight, choose a level-up perk and take a card or skip it. Each player confirms their own choice. Defeating rivals also unlocks cards and creatures for future runs.</p>
-          <p>Choose <strong>Save game</strong> during a run, then <strong>Continue saved game</strong> on the opening screen. Saves stay in this browser. A saved room game resumes on one shared screen.</p>
-          <p>Clear three acts of 20 levels each. Defeat each act's boss to continue. A full run is designed for 90–120 minutes, and you can save your progress along the way.</p>
-        </section>
+  <dialog id="mutation-index" aria-labelledby="mutation-index-title">
+    <div class="mutation-index-content">
+      <div class="section-heading"><h2 id="mutation-index-title">Mutation index</h2><form method="dialog"><button class="button button-ghost" autofocus>Close</button></form></div>
+      <p id="mutation-index-summary" class="muted" aria-live="polite"></p>
+      <div class="turn-actions">
+        <button id="equip-rarest" class="button button-secondary" type="button" disabled>Equip rarest skins</button>
+        <span id="equip-rarest-status" role="status"></span>
       </div>
-      <div class="tutorial-actions"><button type="button" class="button button-ghost" data-do="tutorial-close">Skip tutorial</button><button type="button" class="button button-secondary" data-do="tutorial-back">Back</button><button type="button" class="button button-primary" data-do="tutorial-next">Next</button></div>
+      <label class="mutation-missing-filter"><input id="mutation-missing-only" type="checkbox"> Show only animals with missing mutations</label>
+      <form id="mutation-exchange" class="form-row">
+        <label class="field">Missing mutation <select name="mutation" required></select></label>
+        <button class="button button-secondary">Trade 5 duplicates</button>
+        <span id="mutation-credits" role="status"></span>
+      </form>
+      <div id="mutation-index-animals" class="mutation-index-animals"></div>
     </div>
   </dialog>
   <dialog id="share-dialog" aria-labelledby="share-title">

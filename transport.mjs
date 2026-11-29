@@ -4,7 +4,7 @@ export function isTerminalRoomError(error) {
   return [403, 404, 410].includes(error.status);
 }
 
-async function request(path, { method = 'GET', token, data, etag } = {}) {
+async function request(path, { method = 'GET', token, data, poll = false, etag } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (data !== undefined) headers['Content-Type'] = 'application/json';
@@ -16,7 +16,7 @@ async function request(path, { method = 'GET', token, data, etag } = {}) {
     body: data === undefined ? undefined : JSON.stringify(data),
     signal: AbortSignal.timeout(10000),
   });
-  if (response.status === 304) return null;
+  if (poll && etag && response.status === 304) return { snapshot: null, etag };
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload) {
     const error = new Error(payload?.message ?? 'The room server is unavailable.');
@@ -24,11 +24,29 @@ async function request(path, { method = 'GET', token, data, etag } = {}) {
     error.snapshot = payload?.snapshot;
     throw error;
   }
-  return payload;
+  return poll ? { snapshot: payload, etag: response.headers.get('etag') } : payload;
 }
 
 function roomPath(code) {
   return `/api/rooms/${encodeURIComponent(String(code).trim().toUpperCase())}`;
+}
+
+function canRetryDraft(before, after, seat) {
+  if (before?.phase !== 'reward' || after?.phase !== 'reward' ||
+      before.runId !== after.runId || before.encounter !== after.encounter ||
+      before.eliteReward !== after.eliteReward || before.hardReward !== after.hardReward) return false;
+  const other = 1 - seat;
+  return !before.rewardPicks[seat] && !after.rewardPicks[seat] &&
+    !before.rewardPicks[other] && Boolean(after.rewardPicks[other]) &&
+    JSON.stringify(before.rewardOptions[seat]) === JSON.stringify(after.rewardOptions[seat]);
+}
+
+function canRetryCamp(before, after, seat) {
+  if (before?.phase !== 'camp' || after?.phase !== 'camp' ||
+      before.runId !== after.runId || before.encounter !== after.encounter) return false;
+  const other = 1 - seat;
+  return !before.campChoices[seat] && !after.campChoices[seat] &&
+    !before.campChoices[other] && Boolean(after.campChoices[other]);
 }
 
 function connect(data) {
@@ -37,19 +55,45 @@ function connect(data) {
   let subscription;
   let latest = initial;
 
+  async function sendAction(action, revision) {
+    const snapshot = await request(`${path}/actions`, {
+      method: 'POST', token, data: { action, revision },
+    });
+    accept(snapshot);
+    return latest;
+  }
+
   const room = {
     ...initial,
+    clockOffset: initial.serverNow === undefined ? 0 : initial.serverNow - Date.now(),
     token,
     async act(action) {
-      try {
-        const snapshot = await request(`${path}/actions`, {
-          method: 'POST', token, data: { action, revision: latest.revision },
-        });
-        accept(snapshot);
-        return latest;
-      } catch (error) {
-        if (error.snapshot) accept(error.snapshot);
-        throw error;
+      const before = latest;
+      const seat = before.seat;
+      const setupAction = ['select', 'companion', 'deck'].includes(action.type);
+      for (let attempt = 0; ; attempt += 1) {
+        const revision = latest.revision;
+        try {
+          return await sendAction(action, revision);
+        } catch (error) {
+          if (error.snapshot) accept(error.snapshot);
+          if (attempt >= 2 || error.status !== 409 || !error.snapshot || latest.revision <= revision) throw error;
+          // Retry independent choices that still belong to the same screen.
+          const sameSetup = setupAction && !before.state && !latest.state &&
+            before.picks[seat] === latest.picks[seat] &&
+            before.companions[seat] === latest.companions[seat] &&
+            JSON.stringify(before.deck) === JSON.stringify(latest.deck);
+          const sameDraft = action.type === 'draft' && canRetryDraft(before.state, latest.state, seat);
+          const sameCamp = action.type === 'camp' && canRetryCamp(before.state, latest.state, seat);
+          const sameRematch = action.type === 'rematch' && before.state?.phase === 'duelResult' &&
+            latest.state?.phase === 'duelResult' && before.state.runId === latest.state.runId &&
+            before.rematch[seat] === latest.rematch[seat];
+          const sameSurrender = action.type === 'surrender' && latest.state?.phase === 'combat' &&
+            before.state?.runId === latest.state.runId;
+          const sameBotQueue = ['acceptHuman', 'stopBotSearch'].includes(action.type) &&
+            latest.searchingWithBot && (action.type !== 'acceptHuman' || latest.humanReady);
+          if (!sameSetup && !sameDraft && !sameCamp && !sameRematch && !sameSurrender && !sameBotQueue) throw error;
+        }
       }
     },
 
@@ -58,11 +102,12 @@ function connect(data) {
       let stopped = false;
       let timer;
       let lastError;
+      let etag;
 
       async function poll() {
-        let snapshot;
+        let result;
         try {
-          snapshot = await request(path, { token, etag: `"${latest.code}:${latest.revision}"` });
+          result = await request(path, { token, poll: true, etag });
         } catch (error) {
           if (stopped) return;
           if (lastError !== error.message) onError?.(error);
@@ -71,15 +116,16 @@ function connect(data) {
             stop();
             return;
           }
-          if (!stopped) timer = setTimeout(poll, pollDelay);
-          return;
         }
 
         if (stopped) return;
-        const recovered = Boolean(lastError);
-        lastError = undefined;
-        if (snapshot) accept(snapshot, recovered);
-        else if (recovered) accept(latest, true);
+        if (result) {
+          etag = result.etag;
+          const recovered = Boolean(lastError);
+          lastError = undefined;
+          if (result.snapshot) accept(result.snapshot, recovered);
+          else if (recovered) accept(latest, true);
+        }
         if (!stopped) timer = setTimeout(poll, pollDelay);
       }
 
@@ -99,6 +145,7 @@ function connect(data) {
     if (snapshot.revision > latest.revision) {
       latest = snapshot;
       Object.assign(room, snapshot);
+      if (snapshot.serverNow !== undefined) room.clockOffset = snapshot.serverNow - Date.now();
       subscription?.onSnapshot?.(latest);
     } else if (recovered) {
       subscription?.onSnapshot?.(latest);
@@ -108,12 +155,31 @@ function connect(data) {
   return room;
 }
 
-export async function createRoom(critterId) {
-  return connect(await request('/api/rooms', { method: 'POST', data: { critterId } }));
+export async function createRoom(critterId, { duel = false } = {}) {
+  return connect(await request('/api/rooms', { method: 'POST', data: { critterId, duel } }));
 }
 
-export async function findPublicMatch() {
-  return connect(await request('/api/matchmaking', { method: 'POST', data: {} }));
+export async function findPublicMatch({ duel = false } = {}) {
+  return connect(await request('/api/matchmaking', { method: 'POST', data: { duel } }));
+}
+
+export function dailyLeaderboard(score, allTime = false) {
+  const path = allTime ? '/api/all-time-leaderboard' : '/api/daily-leaderboard';
+  return request(path, score ? { method: 'POST', data: score } : {});
+}
+
+export function roomInvite(code) {
+  return request(`${roomPath(code)}/invite`);
+}
+
+export function createFriendProfile(name) {
+  return request('/api/friends', { method: 'POST', data: { name } });
+}
+
+export function friendProfile(profile, action) {
+  return request('/api/friends/' + encodeURIComponent(profile.code), {
+    token: profile.token, ...(action ? { method: 'POST', data: action } : {}),
+  });
 }
 
 export async function joinRoom(code, critterId) {

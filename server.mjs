@@ -1,29 +1,44 @@
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { gzipSync, gunzipSync } from 'node:zlib';
+import { createGunzip, gzipSync, gunzipSync } from 'node:zlib';
 
-import { applyAction, createRun, COUSINS, CRITTERS, STARTER_DECK, validateStartingDeck } from './game.mjs';
+import { advanceDuelFlip, applyAction, botAction, createDuel, createRun, duelOpponent, replayDailyResult, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
+
+import { DAILY_LEVELS } from './data.mjs';
 
 const roomLifetime = 6 * 60 * 60 * 1000;
 const publicWaitLifetime = 45 * 1000;
+const reconnectGrace = 20000;
+const disconnectAfter = 8000;
 const roomCapacity = 300;
+const jsonLimit = 65536;
+const cachedRecoveryCodes = new WeakMap();
 const codeAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const concurrentCombatActions = new Set(['play', 'companionStrike', 'usePotion', 'endTurn']);
 const hourSoundtrackFile = 'crittercards-faster-soundtrack-one-hour.mp3';
 const hourSoundtrackDownload = `/downloads/${hourSoundtrackFile}`;
 const enchantedWoodsAlbum = '/assets/crittercards-enchanted-woods-album.zip';
 const staticFiles = new Set([
-  '/index.html', '/soundtrack.html', '/styles.css', '/app.mjs', '/data.mjs', '/game.mjs', '/transport.mjs',
+  '/index.html', '/soundtrack.html', '/styles.css', '/app.mjs', '/dev-box.mjs', '/game.mjs', '/transport.mjs',
+  '/audio.mjs', '/solo-progress.mjs', '/combat-input.mjs', '/combat-effects.mjs', '/data.mjs', '/storage.mjs', '/view-state.mjs', '/views.mjs',
   '/assets/crittercards-soundtrack.zip', enchantedWoodsAlbum,
+  '/godot-client.html', '/godot-client.css', '/godot-client.mjs', '/godot-models.mjs',
+  '/tutorial.css', '/tutorial.mjs',
+  ...['godot', 'godot-third-party', 'card-framework', 'card-art'].map((name) => '/godot-preview/licenses/' + name + '.txt'),
+  ...['html', 'js', 'wasm', 'pck', 'png', 'icon.png', 'apple-touch-icon.png',
+    'audio.worklet.js', 'audio.position.worklet.js'].map((ext) => '/godot-preview/index.' + ext),
 ]);
 const assetPath = /^\/assets\/(?:[\w-]+\/)*[\w.-]+\.(?:avif|gif|ico|jpe?g|mp3|png|svg|webp|woff2)$/i;
 const types = {
   avif: 'image/avif', css: 'text/css; charset=utf-8', gif: 'image/gif',
   html: 'text/html; charset=utf-8', ico: 'image/x-icon', jpeg: 'image/jpeg',
   jpg: 'image/jpeg', mjs: 'text/javascript; charset=utf-8', mp3: 'audio/mpeg', png: 'image/png',
+  txt: 'text/plain; charset=utf-8', js: 'text/javascript; charset=utf-8', pck: 'application/octet-stream', wasm: 'application/wasm',
   svg: 'image/svg+xml', webp: 'image/webp', woff2: 'font/woff2', zip: 'application/zip',
 };
 
@@ -44,19 +59,18 @@ function sendJson(response, status, data, headers = {}) {
   response.end(JSON.stringify(data));
 }
 
-async function readJson(request) {
+async function readJson(request, limit = jsonLimit) {
   if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? '')) {
     throw new RequestError(415, 'Send a JSON request.');
   }
 
+  if (Number(request.headers['content-length']) > limit) throw new RequestError(413, 'Request is too large.');
   const chunks = [];
   let bytes = 0;
-  for await (const chunk of request) {
+  // Leave the socket open long enough to send the 413 response, then close it.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length;
-    if (bytes > 65536) {
-      request.destroy();
-      throw new RequestError(413, 'Request is too large.');
-    }
+    if (bytes > limit) throw new RequestError(413, 'Request is too large.');
     chunks.push(chunk);
   }
 
@@ -81,7 +95,7 @@ function newRoomCode(rooms) {
 }
 
 function isWaitingForPublicMatch(room) {
-  return room.publicMatch && !room.state && !room.tokens[1];
+  return room.publicMatch && !room.state && !room.tokens[1] && !room.bot;
 }
 
 function isExpired(room, now) {
@@ -95,57 +109,169 @@ function pruneExpiredRooms(rooms, now) {
   }
 }
 
-function createRoom(rooms, { critterId, publicMatch, now }) {
+function createRoom(rooms, { critterId, publicMatch, duel, now }) {
   const code = newRoomCode(rooms);
   const token = randomBytes(32).toString('base64url');
+  const dealt = critterId ? startingLibraryFor(critterId) : null;
   const room = {
     code, tokens: [token, null], picks: [critterId, null], companions: [null, null],
-    decks: [critterId && !COUSINS[critterId] ? STARTER_DECK : null, null],
-    state: null, revision: 0, updatedAt: now, publicMatch,
+    dealtDecks: [dealt, null],
+    decks: [critterId && !COUSINS[critterId] ? dealt : null, null],
+    state: null, revision: 0, updatedAt: now, lastSeen: [now, null], publicMatch, duel,
   };
   rooms.set(code, room);
   return { ...snapshot(room, 0), token };
 }
 
 function joinRoom(room, critterId, now) {
-  if (room.tokens[1]) throw new RequestError(409, 'This room is full.');
+  if (room.tokens[1] || room.bot) throw new RequestError(409, 'This room is full.');
   if (critterId !== null) validateCritter(critterId);
   const token = randomBytes(32).toString('base64url');
   room.tokens[1] = token;
+  (room.lastSeen ??= [now, null])[1] = now;
   room.picks[1] = critterId;
-  room.decks[1] = critterId && !COUSINS[critterId] ? STARTER_DECK : null;
+  room.dealtDecks[1] = critterId ? startingLibraryFor(critterId) : null;
+  room.decks[1] = critterId && !COUSINS[critterId] ? room.dealtDecks[1] : null;
   room.updatedAt = now;
   room.revision += 1;
   return { ...snapshot(room, 1), token };
 }
 
-const recoveryCodeCache = new WeakMap();
+async function handleFriends(profiles, rooms, request, response, pathname) {
+  if (pathname === '/api/friends' && request.method === 'POST') {
+    const { name } = await readJson(request);
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 24) {
+      throw new RequestError(400, 'Enter a display name of 1 to 24 characters.');
+    }
+    if (profiles.size >= 5000) throw new RequestError(503, 'Friend profiles are temporarily full.');
+    let code;
+    do {
+      code = Array.from({ length: 8 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join('');
+    } while (profiles.has(code));
+    const token = randomBytes(32).toString('base64url');
+    profiles.set(code, { name: name.trim(), token, friends: new Set(), incoming: new Set(), outgoing: new Set(), invites: new Map() });
+    sendJson(response, 201, { code, token });
+    return;
+  }
+  const code = /^\/api\/friends\/([A-Z2-9]{8})$/.exec(pathname)?.[1];
+  const profile = profiles.get(code);
+  if (!profile) throw new RequestError(404, 'This friend profile is no longer available.');
+  if (request.headers.authorization !== `Bearer ${profile.token}`) throw new RequestError(403, 'This friend profile belongs to another browser.');
+
+  const pruneInvites = (inbox, now) => {
+    for (const [sender, invite] of inbox) {
+      const room = rooms.get(invite.roomCode);
+      if (!room || isExpired(room, now) || room.tokens[1] || now >= invite.expires) inbox.delete(sender);
+    }
+  };
+  let joinedRoom;
+  if (request.method === 'POST') {
+    const { action, target, roomCode, roomToken } = await readJson(request);
+    const now = Date.now();
+    pruneInvites(profile.invites, now);
+    const other = profiles.get(target);
+    if (!other || target === code) throw new RequestError(400, 'Enter another player’s friend code.');
+    if (action === 'invite') {
+      if (!profile.friends.has(target)) throw new RequestError(403, 'You can only invite friends.');
+      pruneInvites(other.invites, now);
+      if (!other.invites.has(code) && other.invites.size >= 20) throw new RequestError(409, 'This friend has too many duel invites.');
+      let room = rooms.get(roomCode);
+      if (roomCode !== undefined) {
+        if (!room || isExpired(room, now) || !room.duel || room.publicMatch || room.tokens[0] !== roomToken || room.tokens[1]) {
+          throw new RequestError(409, 'Start a private duel room before inviting your friend.');
+        }
+      } else {
+        pruneExpiredRooms(rooms, now);
+        if (rooms.size >= roomCapacity) throw new RequestError(503, 'All rooms are currently in use.');
+        joinedRoom = createRoom(rooms, { critterId: null, publicMatch: false, duel: true, now });
+        room = rooms.get(joinedRoom.code);
+      }
+      other.invites.set(code, { roomCode: room.code, expires: now + 10 * 60 * 1000 });
+    } else if (action === 'joinInvite' || action === 'declineInvite') {
+      const invite = profile.invites.get(target);
+      if (!invite) throw new RequestError(409, 'That duel invite expired or the room is full.');
+      if (action === 'joinInvite') joinedRoom = joinRoom(rooms.get(invite.roomCode), null, now);
+      profile.invites.delete(target);
+    } else if (action === 'request') {
+      if (profile.friends.has(target)) throw new RequestError(409, 'You are already friends.');
+      if (profile.incoming.has(target)) throw new RequestError(409, 'This player has already sent you a request. Accept it below.');
+      if (profile.outgoing.size >= 30 || other.incoming.size >= 30) throw new RequestError(409, 'Too many pending friend requests.');
+      profile.outgoing.add(target);
+      other.incoming.add(code);
+    } else if (action === 'accept' || action === 'decline') {
+      if (!profile.incoming.has(target)) throw new RequestError(409, 'That friend request is no longer pending.');
+      if (action === 'accept') {
+        if (profile.friends.size >= 100 || other.friends.size >= 100) throw new RequestError(409, 'One of the friend lists is full.');
+        profile.friends.add(target);
+        other.friends.add(code);
+      }
+      profile.incoming.delete(target);
+      other.outgoing.delete(code);
+    } else if (action === 'cancel') {
+      profile.outgoing.delete(target);
+      other.incoming.delete(code);
+    } else {
+      throw new RequestError(400, 'Choose a friend action.');
+    }
+  } else if (request.method !== 'GET') {
+    throw new RequestError(405, 'Method not allowed.');
+  }
+  pruneInvites(profile.invites, Date.now());
+  const list = (codes) => [...codes].map((friendCode) => ({ code: friendCode, name: profiles.get(friendCode).name }));
+  sendJson(response, 200, {
+    code, name: profile.name, friends: list(profile.friends), incoming: list(profile.incoming), outgoing: list(profile.outgoing),
+    gameInvites: list(profile.invites.keys()),
+    ...(joinedRoom ? { room: joinedRoom } : {}),
+  });
+}
 
 function signedRecoveryCode(room) {
   const secret = process.env.ROOM_RECOVERY_SECRET;
   if (!secret) return undefined;
-  const cached = recoveryCodeCache.get(room);
-  if (cached && cached.revision === room.revision && cached.secret === secret) return cached.code;
+  const cached = cachedRecoveryCodes.get(room);
+  if (cached?.revision === room.revision && cached.secret === secret) return cached.code;
   const payload = gzipSync(JSON.stringify(room)).toString('base64url');
   const signature = createHmac('sha256', secret).update(payload).digest('base64url');
   const code = `CR2-${payload}.${signature}`;
-  recoveryCodeCache.set(room, { revision: room.revision, secret, code });
+  cachedRecoveryCodes.set(room, { revision: room.revision, secret, code });
   return code;
 }
 
 function snapshot(room, seat) {
+  const state = room.duel && room.state ? {
+    ...room.state,
+    seed: undefined,
+    duelStats: room.state.phase === 'duelResult' ? room.state.duelStats : undefined,
+    enemies: [duelOpponent(room.state, seat)],
+    players: room.state.players.map((player, index) => index === seat ? player : {
+      ...player, hand: [], deck: [], drawPile: [], discardPile: [],
+    }),
+  } : room.state;
   return {
     code: room.code,
     seat,
-    state: room.state,
+    state,
     revision: room.revision,
     publicMatch: room.publicMatch,
-    joined: room.tokens.map(Boolean),
+    duel: room.duel === true,
+    joined: [true, Boolean(room.tokens[1] || room.bot)],
+    bot: room.bot === true,
+    ...(room.duel ? {
+      balanced: room.balanced === true, bestOfThree: room.bestOfThree === true,
+      seriesScore: room.bestOfThree ? seriesScore(room) : null,
+      seriesRecap: room.bestOfThree ? seriesRecap(room) : null,
+      searchingWithBot: Boolean(room.searchWithBot),
+      humanReady: Boolean(room.waitingHuman),
+      waitingForHost: false,
+      serverNow: Date.now(),
+    } : {}),
     picks: room.picks,
     companions: room.companions,
     deck: room.decks[seat],
+    dealtDeck: room.dealtDecks[seat],
     ready: room.decks.map(Boolean),
-    ...(seat === 0 && process.env.ROOM_RECOVERY_SECRET ? { recoveryCode: signedRecoveryCode(room) } : {}),
+    ...(room.state?.phase === 'duelResult' ? { rematch: room.rematch ?? [null, null] } : {}),
+    ...(seat === 0 && !room.duel && process.env.ROOM_RECOVERY_SECRET ? { recoveryCode: signedRecoveryCode(room) } : {}),
   };
 }
 
@@ -162,18 +288,15 @@ function recoverRoom(rooms, recoveryCode) {
   catch { throw new RequestError(400, 'Invalid recovery code.'); }
   if (!room || !/^[A-Z2-9]{6}$/.test(room.code) || !Array.isArray(room.tokens) || room.tokens.length !== 2 ||
       typeof room.tokens[0] !== 'string' || !room.tokens.every((token) => token === null || /^[\w-]{43}$/.test(token)) ||
-      !Array.isArray(room.picks) || room.picks.length !== 2 ||
-      !Array.isArray(room.decks) || room.decks.length !== 2 ||
-      !Array.isArray(room.companions) || room.companions.length !== 2 ||
-      !Number.isSafeInteger(room.revision) || room.revision < 0 || !Number.isSafeInteger(room.updatedAt) ||
-      (room.state !== null && typeof room.state !== 'object')) {
+      !Array.isArray(room.picks) || !Array.isArray(room.decks) || !Array.isArray(room.companions) ||
+      !Number.isSafeInteger(room.revision) || room.revision < 0 || (room.state !== null && typeof room.state !== 'object')) {
     throw new RequestError(400, 'Invalid recovery code.');
   }
   const now = Date.now();
   pruneExpiredRooms(rooms, now);
   if (rooms.has(room.code)) throw new RequestError(409, 'This room is already active.');
-  if (isExpired(room, now)) throw new RequestError(410, 'This recovery code has expired.');
   if (rooms.size >= roomCapacity) throw new RequestError(503, 'All rooms are currently in use.');
+  room.dealtDecks ??= room.picks.map((pick, seat) => room.decks[seat] ?? (pick ? startingLibraryFor(pick) : null));
   room.updatedAt = now;
   rooms.set(room.code, room);
   return { ...snapshot(room, 0), token: room.tokens[0] };
@@ -192,12 +315,86 @@ function validateCritter(critterId) {
   }
 }
 
+function seriesScore(room) {
+  const score = [...(room.seriesWins ?? [0, 0])];
+  if (room.state?.phase === 'duelResult') score[room.state.winner] += 1;
+  return score;
+}
+
+function seriesRecap(room) {
+  const recap = [...(room.seriesGames ?? [])];
+  if (room.state?.phase === 'duelResult') {
+    const { winner, players } = room.state;
+    recap.push({ winner, fighters: players.map(({ critterId, hp, maxHp }) => ({ critterId, hp, maxHp })) });
+  }
+  return recap;
+}
+
+function waitingHumanSnapshot(room) {
+  return { code: room.code, seat: 1, state: null, revision: room.revision, duel: true,
+    publicMatch: true, waitingForHost: true, joined: [true, true], picks: [null, null] };
+}
+
+function startDuel(room) {
+  room.state = createDuel([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, Date.now(), {
+    firstSeat: room.seriesNextFirst, balanced: room.balanced === true,
+  });
+  room.state.runId = randomBytes(16).toString('hex');
+  room.graceUsed = [false, false];
+  delete room.rematch;
+}
+
 function takeAction(room, seat, action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) {
     throw new RequestError(400, 'Choose an action.');
   }
 
+  if (['acceptHuman', 'stopBotSearch'].includes(action.type)) {
+    if (seat !== 0 || !room.bot || !room.searchWithBot) throw new RequestError(409, 'The bot queue is closed.');
+    const opponent = room.waitingHuman;
+    if (action.type === 'acceptHuman' && !opponent) throw new RequestError(409, 'That opponent is no longer waiting.');
+    room.searchWithBot = false;
+    delete room.waitingHuman;
+    if (action.type === 'acceptHuman') {
+      room.bot = false;
+      room.tokens[1] = opponent.token;
+      room.lastSeen[1] = opponent.lastSeen;
+      room.picks[1] = null;
+      room.dealtDecks[1] = null;
+      room.decks[1] = null;
+      room.state = null;
+      delete room.rematch;
+    }
+    return;
+  }
+
   if (room.state) {
+    if (action.type === 'rematch') {
+      if (room.state.phase !== 'duelResult' || !['keep', 'change'].includes(action.choice)) {
+        throw new RequestError(400, 'Choose a rematch option after the duel.');
+      }
+      room.rematch ??= [null, room.bot ? 'keep' : null];
+      room.rematch[seat] = action.choice;
+      if (!room.rematch.every(Boolean)) return;
+      if (room.bestOfThree) {
+        const score = seriesScore(room);
+        room.seriesWins = score.includes(2) ? [0, 0] : score;
+        room.seriesGames = score.includes(2) ? [] : seriesRecap(room);
+        room.seriesNextFirst = score.includes(2) ? undefined : 1 - room.state.firstSeat;
+      }
+      if (room.rematch.every((choice) => choice === 'keep')) {
+        startDuel(room);
+      } else {
+        for (const [index, choice] of room.rematch.entries()) {
+          if (choice === 'change') {
+            for (const field of ['picks', 'companions', 'dealtDecks', 'decks']) room[field][index] = null;
+          }
+        }
+        room.state = null;
+        delete room.rematch;
+      }
+      return;
+    }
     try {
       room.state = applyAction(room.state, { ...action, player: seat });
     } catch (error) {
@@ -206,8 +403,32 @@ function takeAction(room, seat, action) {
     return;
   }
 
+  if (action.type === 'duelOptions') {
+    if (!room.duel || seat !== 0 || room.publicMatch || room.seriesWins?.some(Boolean) ||
+        typeof action.balanced !== 'boolean' || typeof action.bestOfThree !== 'boolean') {
+      throw new RequestError(400, 'Only the friend-room host can set duel options before a series.');
+    }
+    room.balanced = action.balanced;
+    room.bestOfThree = action.bestOfThree;
+    return;
+  }
+
+  if (action.type === 'addBot') {
+    if (seat !== 0 || !isWaitingForPublicMatch(room)) throw new RequestError(409, 'This room is no longer waiting for a public match.');
+    const pick = room.picks[0] === 'fox' ? 'hare' : 'fox';
+    room.picks[1] = pick;
+    room.dealtDecks[1] = startingLibraryFor(pick);
+    room.decks[1] = room.dealtDecks[1];
+    room.bot = true;
+    room.searchWithBot = room.duel;
+    return;
+  }
+
   if (action.type === 'select') {
     validateCritter(action.critterId);
+    if (room.picks[seat] !== action.critterId || !room.dealtDecks[seat]) {
+      room.dealtDecks[seat] = startingLibraryFor(action.critterId);
+    }
     room.picks[seat] = action.critterId;
     room.companions[seat] = null;
     room.decks[seat] = null;
@@ -226,11 +447,8 @@ function takeAction(room, seat, action) {
   if (action.type === 'deck') {
     if (!room.picks[seat]) throw new RequestError(409, 'Choose your creature first.');
     if (COUSINS[room.picks[seat]] && !room.companions[seat]) throw new RequestError(409, 'Choose an animal companion first.');
-    if (action.cards !== null) {
-      try { validateStartingDeck(action.cards); }
-      catch (error) { throw new RequestError(400, error.message); }
-    }
-    room.decks[seat] = action.cards;
+    if (action.cards !== undefined) throw new RequestError(400, 'Starting cards are assigned by character.');
+    room.decks[seat] = room.dealtDecks[seat];
     return;
   }
 
@@ -241,101 +459,275 @@ function takeAction(room, seat, action) {
   }
   if (!room.decks.every(Boolean)) throw new RequestError(409, 'Both players need to confirm their decks.');
   if (room.picks.some((pick, index) => COUSINS[pick] && !room.companions[index])) throw new RequestError(409, 'Each cousin needs an animal companion.');
-  room.state = createRun([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions);
+  if (room.duel) {
+    startDuel(room);
+  } else {
+    room.state = createRun([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, { simultaneous: true, shortCampaign: true });
+  }
 }
 
-function streamFile(filePath, response, status, headers, range) {
-  return new Promise((resolveStream, rejectStream) => {
-    const stream = createReadStream(filePath, range);
-    stream.once('open', () => {
-      response.writeHead(status, headers);
-      stream.pipe(response);
-    });
-    stream.once('error', (error) => {
-      if (!response.headersSent) rejectStream(error);
-      else {
-        response.destroy(error);
-        resolveStream();
-      }
-    });
-    response.once('finish', resolveStream);
-    response.once('close', () => {
-      stream.destroy();
-      resolveStream();
-    });
-  });
+function canApplyConcurrentCombatAction(room, seat, { action, revision }) {
+  return room.state?.simultaneous === true && room.state.phase === 'combat' &&
+    concurrentCombatActions.has(action?.type) && Number.isSafeInteger(revision) &&
+    revision < room.revision && revision >= (room.combatRevisions?.[seat] ?? room.revision);
+}
+
+function recordCombatRevision(room, seat, previous) {
+  if (!room.state?.simultaneous || room.state.phase !== 'combat') return;
+  if (!room.combatRevisions || previous?.phase !== 'combat' || previous.round !== room.state.round) {
+    // A new hand invalidates requests based on any earlier round for either seat.
+    room.combatRevisions = room.tokens.map(() => room.revision);
+  } else {
+    // A partner's move can leave the actor's hand valid at an older revision.
+    room.combatRevisions[seat] = room.revision;
+  }
+}
+
+function advanceBot(room, now) {
+  if (!room.bot || !room.state || now < (room.nextBotMoveAt ?? 0)) return;
+  const action = botAction(room.state, 1);
+  if (!action) return;
+  const previous = room.state;
+  room.state = applyAction(previous, action);
+  updateDuelClock(room, previous, now);
+  room.revision += 1;
+  room.updatedAt = now;
+  room.nextBotMoveAt = now + 600;
+  recordCombatRevision(room, 1, previous);
+}
+
+function updateDuelClock(room, previous, now) {
+  if (room.duel && room.state?.phase === 'combat' &&
+      (previous?.phase !== 'combat' || previous.activePlayer !== room.state.activePlayer)) {
+    room.state.turnDeadline = now + 60000;
+    delete room.state.reconnectUntil;
+  }
+}
+
+function advanceDuelClock(room, now) {
+  const state = room.state;
+  if (!room.duel || state?.phase !== 'combat' || now < state.turnDeadline) return;
+  const seat = state.activePlayer;
+  if (!(room.bot && seat === 1) && !room.graceUsed[seat] &&
+      now - room.lastSeen[seat] >= disconnectAfter && now < state.turnDeadline + reconnectGrace) {
+    room.graceUsed[seat] = true;
+    state.turnDeadline += reconnectGrace;
+    state.reconnectUntil = state.turnDeadline;
+  } else {
+    room.state = applyAction(state, { type: 'endTurn', player: seat });
+    const name = CRITTERS[state.players[seat].critterId].name;
+    room.state.log = [`${name} ran out of time. Their turn ended.`, ...room.state.log.slice(0, 11)];
+    updateDuelClock(room, state, now);
+  }
+  room.revision += 1;
+  room.updatedAt = now;
+}
+
+function loadDailyBoard(file) {
+  if (file) {
+    try {
+      const { day, entries, allTime } = JSON.parse(readFileSync(file, 'utf8'));
+      const capScores = (scores) => scores.map(([member, entry]) =>
+        [member, { ...entry, levels: Math.min(entry.levels, DAILY_LEVELS) }]);
+      return {
+        day, entries: new Map(capScores(entries)), file,
+        allTime: new Map(capScores(allTime ?? entries.map(([member, entry]) => [member, { ...entry, date: day }]))),
+      };
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return { day: null, entries: new Map(), allTime: new Map(), file };
+}
+
+function rankLeaderboard(entries) {
+  return [...entries].sort(([, a], [, b]) =>
+    b.levels - a.levels || (a.date ?? '').localeCompare(b.date ?? '') || a.name.localeCompare(b.name));
+}
+
+async function handleDailyBoard(board, request, response, allTime) {
+  const submission = request.method === 'POST' ? await readJson(request, 384 * 1024) : null;
+  const day = new Date().toISOString().slice(0, 10);
+  if (board.day !== day) {
+    board.day = day;
+    board.entries.clear();
+  }
+  if (request.method === 'POST') {
+    const { date, name, actions, member } = submission;
+    if (date !== day || typeof name !== 'string' || !name.trim() || name.trim().length > 24 ||
+        typeof member !== 'string' || !/^[\da-f-]{36}$/i.test(member)) {
+      throw new RequestError(400, 'Enter a name and submit a score from today’s challenge.');
+    }
+    let levels;
+    try { levels = replayDailyResult(date, actions); }
+    catch { throw new RequestError(400, 'This daily result could not be verified. Finish a new daily run and try again.'); }
+    const previous = board.entries.get(member);
+    const entries = new Map(board.entries).set(member, { name: name.trim(), levels: Math.max(levels, previous?.levels ?? 0) });
+    const ranked = rankLeaderboard(entries).slice(0, 1000);
+    const best = new Map(board.allTime);
+    const previousBest = best.get(member);
+    if (!previousBest || levels > previousBest.levels) best.set(member, { name: name.trim(), levels, date });
+    const bestRanked = rankLeaderboard(best).slice(0, 1000);
+    if (board.file) {
+      const temp = board.file + '.tmp';
+      writeFileSync(temp, JSON.stringify({ day, entries: ranked, allTime: bestRanked }), { mode: 0o600 });
+      renameSync(temp, board.file);
+    }
+    board.entries = new Map(ranked);
+    board.allTime = new Map(bestRanked);
+  } else if (request.method !== 'GET') {
+    throw new RequestError(405, 'Method not allowed.');
+  }
+  const ranked = rankLeaderboard(allTime ? board.allTime : board.entries);
+  sendJson(response, 200, { day, entries: ranked.slice(0, 100).map(([, entry]) => entry) });
 }
 
 async function serveStatic(request, response, pathname) {
   const download = pathname === hourSoundtrackDownload;
-  const path = download ? `/assets/${hourSoundtrackFile}` : pathname === '/' ? '/index.html' : pathname;
+  const landing = { '/': '/index.html', '/godot': '/index.html', '/classic': '/index.html', '/godot-preview/': '/godot-preview/index.html' };
+  const path = download ? `/assets/${hourSoundtrackFile}` : landing[pathname] ?? pathname;
   if (!['GET', 'HEAD'].includes(request.method) || (!staticFiles.has(path) && !assetPath.test(path))) {
     throw new RequestError(404, 'Page not found.');
   }
 
-  const filePath = fileURLToPath(new URL(`.${path}`, import.meta.url));
-  let fileStat;
+  const compressedWasm = path === '/godot-preview/index.wasm';
+  const gzipAccepted = /(?:^|,)\s*gzip\s*(?:,|$)/i.test(request.headers['accept-encoding'] ?? '');
+  let file;
   try {
-    fileStat = await stat(filePath);
-  } catch (error) {
-    if (error.code === 'ENOENT') throw new RequestError(404, 'Page not found.');
-    throw error;
-  }
-  if (!fileStat.isFile()) throw new RequestError(404, 'Page not found.');
+    file = await open(new URL(`.${path}${compressedWasm ? '.gz' : ''}`, import.meta.url), 'r');
+    const details = await file.stat();
+    if (!details.isFile()) throw new RequestError(404, 'Page not found.');
+    const { size } = details;
+    const etag = `W/"${size.toString(16)}-${Math.trunc(details.mtimeMs).toString(16)}"`;
+    const lastModified = details.mtime.toUTCString();
+    const headers = {
+      'Content-Type': types[path.split('.').at(-1).toLowerCase()],
+      'Content-Length': size,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-cache',
+      ETag: etag,
+      'Last-Modified': lastModified,
+      'Accept-Ranges': 'bytes',
+    };
+    if (compressedWasm) {
+      delete headers['Accept-Ranges'];
+      headers.Vary = 'Accept-Encoding';
+      if (gzipAccepted) headers['Content-Encoding'] = 'gzip';
+      else {
+        delete headers['Content-Length'];
+        delete headers.ETag;
+      }
+    }
+    if (download || path === enchantedWoodsAlbum) {
+      headers['Content-Disposition'] = `attachment; filename="${path.split('/').at(-1)}"`;
+    }
+    const validators = request.headers['if-none-match']?.split(',').map((value) => value.trim().replace(/^W\//, ''));
+    if (headers.ETag && validators?.some((value) => value === '*' || value === etag.slice(2))) {
+      delete headers['Content-Length'];
+      response.writeHead(304, headers).end();
+      return;
+    }
 
-  const size = fileStat.size;
-  const etag = `"${size}-${Math.trunc(fileStat.mtimeMs)}"`;
-  const headers = {
-    'Content-Type': types[path.split('.').at(-1).toLowerCase()],
-    'Content-Length': size,
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'no-cache',
-    ETag: etag,
-  };
-  if (download || path === enchantedWoodsAlbum) {
-    headers['Content-Disposition'] = `attachment; filename="${path.split('/').at(-1)}"`;
-  }
-  if (headers['Content-Type'] === 'audio/mpeg') {
-    headers['Accept-Ranges'] = 'bytes';
-    const range = request.method === 'GET' && /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? '');
+    if (compressedWasm) {
+      response.writeHead(200, headers);
+      if (request.method === 'HEAD') response.end();
+      else if (gzipAccepted) await pipeline(file.createReadStream(), response);
+      else await pipeline(file.createReadStream(), createGunzip(), response);
+      return;
+    }
+    const ifRange = request.headers['if-range'];
+    const range = request.method === 'GET' && (!ifRange || ifRange === lastModified) &&
+      /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? '');
+    let status = 200;
+    let byteRange;
     if (range && (range[1] || range[2])) {
       const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
       const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) {
-        response.writeHead(416, { 'Content-Range': `bytes */${size}`, 'Content-Length': 0 });
-        response.end();
+      if (start > end) {
+        response.writeHead(416, { ...headers, 'Content-Range': `bytes */${size}`, 'Content-Length': 0 }).end();
         return;
       }
+      status = 206;
+      byteRange = { start, end };
       headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
       headers['Content-Length'] = end - start + 1;
-      await streamFile(filePath, response, 206, headers, { start, end });
-      return;
     }
+    response.writeHead(status, headers);
+    if (request.method === 'HEAD') response.end();
+    else await pipeline(file.createReadStream(byteRange), response);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new RequestError(404, 'Page not found.');
+    if (!response.destroyed) throw error;
+  } finally {
+    await file?.close();
   }
-  if (request.headers['if-none-match'] === etag) {
-    response.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-    response.end();
-    return;
-  }
-  if (request.method === 'HEAD') {
-    response.writeHead(200, headers);
-    response.end();
-    return;
-  }
-  await streamFile(filePath, response, 200, headers);
 }
 
-export function createGameServer() {
+export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LEADERBOARD_FILE } = {}) {
   const rooms = new Map();
+  const friendProfiles = new Map();
+  const dailyBoard = loadDailyBoard(leaderboardFile);
+  const devPassword = process.env.CRITTERCARDS_DEV_PASSWORD;
+  const onRender = process.env.RENDER === 'true';
+  const renderHostname = process.env.RENDER_EXTERNAL_HOSTNAME;
+  let devFailures = 0;
+  let devRetryAt = 0;
+  const digest = (value) => createHash('sha256').update(value).digest();
 
   return createServer({ requestTimeout: 10000 }, async (request, response) => {
     try {
       const { pathname } = new URL(request.url, 'http://localhost');
+      if (['/dev-box', '/dev-box/available', '/dev-box/login'].includes(pathname)) {
+        const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host ?? '');
+        const localAddress = ['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress);
+        const allowedHost = onRender
+          ? Boolean(renderHostname && request.headers.host === renderHostname)
+          : localHost && localAddress;
+        if (!devPassword || !allowedHost) {
+          throw new RequestError(404, 'Page not found.');
+        }
+        if (pathname === '/dev-box/available' && request.method === 'GET') {
+          sendJson(response, 200, { available: true }, { 'Cache-Control': 'no-store' });
+          return;
+        }
+        if (pathname === '/dev-box/login') {
+          const protocol = onRender ? 'https' : 'http';
+          if (request.method !== 'POST' || request.headers.origin !== `${protocol}://${request.headers.host}`) {
+            throw new RequestError(403, 'Open Dev Box from the game menu.');
+          }
+          const { password } = await readJson(request);
+          const now = Date.now();
+          if (now >= devRetryAt) {
+            devFailures = 0;
+            devRetryAt = now + 300000;
+          }
+          if (devFailures >= 5) throw new RequestError(429, 'Too many attempts. Try again in a few minutes.');
+          if (typeof password !== 'string' || !timingSafeEqual(digest(password), digest(devPassword))) {
+            devFailures++;
+            throw new RequestError(401, 'Incorrect password.');
+          }
+          sendJson(response, 200, { ok: true }, { 'Cache-Control': 'no-store' });
+          return;
+        }
+        if (pathname === '/dev-box' && request.method === 'GET') {
+          response.writeHead(302, { Location: '/godot', 'Cache-Control': 'no-store' }).end();
+          return;
+        }
+        throw new RequestError(405, 'Method not allowed.');
+      }
       if (!pathname.startsWith('/api/')) {
         await serveStatic(request, response, pathname);
         return;
       }
+      if (pathname === '/api/friends' || pathname.startsWith('/api/friends/')) {
+        await handleFriends(friendProfiles, rooms, request, response, pathname);
+        return;
+      }
 
+      if (pathname === '/api/daily-leaderboard' || pathname === '/api/all-time-leaderboard') {
+        await handleDailyBoard(dailyBoard, request, response, pathname === '/api/all-time-leaderboard');
+        return;
+      }
       const publicMatch = pathname === '/api/matchmaking';
       if (request.method === 'POST' && pathname === '/api/rooms/recover') {
         const { recoveryCode } = await readJson(request);
@@ -343,30 +735,41 @@ export function createGameServer() {
         return;
       }
       if (request.method === 'POST' && (pathname === '/api/rooms' || publicMatch)) {
-        const { critterId = null } = await readJson(request);
+        const { critterId = null, duel = false } = await readJson(request);
+        if (typeof duel !== 'boolean') throw new RequestError(400, 'Choose a valid match mode.');
         if (critterId !== null) validateCritter(critterId);
 
         const now = Date.now();
         pruneExpiredRooms(rooms, now);
         if (publicMatch) {
-          const waitingRoom = [...rooms.values()].find(isWaitingForPublicMatch);
+          const waitingRoom = [...rooms.values()].find((room) =>
+            isWaitingForPublicMatch(room) && (room.duel === true) === duel);
           if (waitingRoom) {
             sendJson(response, 200, joinRoom(waitingRoom, critterId, now));
+            return;
+          }
+          const botRoom = duel && [...rooms.values()].find((room) =>
+            room.bot && room.searchWithBot && !room.waitingHuman && now - room.lastSeen[0] < disconnectAfter);
+          if (botRoom) {
+            const token = randomBytes(32).toString('base64url');
+            botRoom.waitingHuman = { token, lastSeen: now };
+            botRoom.revision += 1;
+            sendJson(response, 200, { ...waitingHumanSnapshot(botRoom), token });
             return;
           }
         }
         if (rooms.size >= roomCapacity) throw new RequestError(503, 'All rooms are currently in use.');
 
-        sendJson(response, 201, createRoom(rooms, { critterId, publicMatch, now }));
+        sendJson(response, 201, createRoom(rooms, { critterId, publicMatch, duel, now }));
         return;
       }
 
-      const route = /^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|actions))?$/.exec(pathname);
+      const route = /^\/api\/rooms\/([A-Z2-9]{6})(?:\/(join|actions|invite))?$/.exec(pathname);
       if (!route) throw new RequestError(404, 'Room not found.');
 
       const [, code, operation] = route;
-      const isPost = request.method === 'POST' && Boolean(operation);
-      if (!isPost && !(request.method === 'GET' && !operation)) {
+      const isPost = request.method === 'POST' && ['join', 'actions'].includes(operation);
+      if (!isPost && !(request.method === 'GET' && (!operation || operation === 'invite'))) {
         throw new RequestError(405, 'Method not allowed.');
       }
       const body = isPost ? await readJson(request) : null;
@@ -378,14 +781,45 @@ export function createGameServer() {
         throw new RequestError(410, 'This room has expired.');
       }
 
+      if (operation === 'invite') {
+        sendJson(response, 200, { duel: room.duel === true, full: Boolean(room.tokens[1] || room.bot) });
+        return;
+      }
       if (operation === 'join') {
         sendJson(response, 200, joinRoom(room, body.critterId ?? null, now));
         return;
       }
 
+      if (room.waitingHuman && (now - room.waitingHuman.lastSeen >= publicWaitLifetime ||
+          now - room.lastSeen[0] >= publicWaitLifetime)) {
+        delete room.waitingHuman;
+        room.revision += 1;
+      }
+      if (room.waitingHuman && request.headers.authorization === `Bearer ${room.waitingHuman.token}`) {
+        if (operation === 'actions') {
+          if (body.action?.type !== 'leaveBotWait') throw new RequestError(409, 'Wait for the other player to accept.');
+          delete room.waitingHuman;
+          room.revision += 1;
+        } else {
+          room.waitingHuman.lastSeen = now;
+        }
+        sendJson(response, 200, waitingHumanSnapshot(room));
+        return;
+      }
       const seat = authenticate(room, request);
+      advanceDuelClock(room, now);
+      (room.lastSeen ??= [null, null])[seat] = now;
+      const currentState = advanceDuelFlip(room.state, now);
+      if (currentState !== room.state) {
+        const previous = room.state;
+        room.state = currentState;
+        updateDuelClock(room, previous, now);
+        room.revision += 1;
+        room.updatedAt = now;
+        if (room.bot) room.nextBotMoveAt = now + 600;
+      }
       if (operation === 'actions') {
-        if (body.revision !== room.revision) {
+        if (body.revision !== room.revision && !canApplyConcurrentCombatAction(room, seat, body)) {
           sendJson(response, 409, { message: 'The room changed. Review the update and try again.', snapshot: snapshot(room, seat) });
           return;
         }
@@ -397,23 +831,32 @@ export function createGameServer() {
           sendJson(response, 200, snapshot(room, seat));
           return;
         }
+        const previous = room.state;
         takeAction(room, seat, body.action);
+        updateDuelClock(room, previous, now);
         room.updatedAt = now;
         room.revision += 1;
-      } else if (seat === 0 && isWaitingForPublicMatch(room)) {
-        room.updatedAt = now;
+        recordCombatRevision(room, seat, previous);
+      } else {
+        if (seat === 0 && isWaitingForPublicMatch(room)) room.updatedAt = now;
+        advanceBot(room, now);
       }
-      const etag = `"${room.code}:${room.revision}"`;
-      if (request.method === 'GET' && request.headers['if-none-match'] === etag) {
-        response.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-        response.end();
+      if (request.method === 'GET' && !room.duel) {
+        const etag = `W/"${room.code}:${seat}:${room.revision}"`;
+        if (request.headers['if-none-match'] === etag) {
+          response.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' });
+          response.end();
+          return;
+        }
+        sendJson(response, 200, snapshot(room, seat), { ETag: etag });
         return;
       }
-      sendJson(response, 200, snapshot(room, seat), { ETag: etag });
+      sendJson(response, 200, snapshot(room, seat));
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof RequestError) {
-        sendJson(response, error.status, { message: error.message });
+        const headers = error.status === 413 ? { Connection: 'close' } : {};
+        sendJson(response, error.status, { message: error.message }, headers);
         return;
       }
       console.error(error);
