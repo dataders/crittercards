@@ -1,0 +1,615 @@
+extends Control
+
+signal action_requested(id: String, values: Dictionary)
+signal modal_changed(open: bool)
+
+const CardFace = preload("res://card_face.gd")
+const INK := Color("#131d20")
+const PANEL := Color("#1c2a2c")
+const LINE := Color("#45615d")
+const GOLD := Color("#ffdb92")
+const PAPER := Color("#f7eee0")
+const MUTED := Color("#bfd1cb")
+
+var _model: Dictionary = {}
+var _fields: Dictionary = {}
+var _root := VBoxContainer.new()
+var _hud := PanelContainer.new()
+var _scene := PanelContainer.new()
+var _modal: Control
+var _modal_scroll: ScrollContainer
+var _modal_body: VBoxContainer
+var _modal_kind := ""
+var _modal_close: Button
+var _return_focus: Control
+var _return_focus_id := ""
+var _recovery_code := ""
+var _preferred_focus := ""
+var _usable: Array[Control] = []
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	theme = _make_theme()
+	add_child(_root)
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_theme_constant_override("separation", 0)
+	_root.add_child(_hud)
+	_root.add_child(_scene)
+	_scene.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scene.add_theme_stylebox_override("panel", _box(INK, INK, 0))
+	_scene.hide()
+	_hud.hide()
+
+
+func render(model: Dictionary) -> void:
+	if model == _model:
+		return
+	var prior_screen := str(_model.get("screen", ""))
+	var next_screen := str(model.get("screen", ""))
+	var same_screen: bool = prior_screen == next_screen and _model.get("key") == model.get("key")
+	var focus := get_viewport().gui_get_focus_owner()
+	_preferred_focus = str(focus.get_meta("run_ui_focus", "")) if is_instance_valid(focus) else ""
+	var old_values := _values() if same_screen else {}
+	if not same_screen:
+		_close_modal(false)
+	_model = model
+	_fields.clear()
+	_usable.clear()
+	_clear(_hud)
+	_clear(_scene)
+	_render_hud(model.get("hud", {}))
+	if next_screen == "combat":
+		var notice := str(model.get("status", ""))
+		if notice.is_empty():
+			_scene.hide()
+		else:
+			_scene.show()
+			_scene.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_scene.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+			var message := _label(notice, 15, GOLD)
+			message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			message.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			_scene.add_child(message)
+	else:
+		_scene.mouse_filter = Control.MOUSE_FILTER_STOP
+		_scene.add_theme_stylebox_override("panel", _box(INK, INK, 0))
+		_scene.visible = not next_screen.is_empty()
+		if _scene.visible:
+			_render_scene(model, old_values)
+	var recovery := _private_recovery_field(model) if next_screen == "combat" else {}
+	var code := str(recovery.get("value", ""))
+	if not code.is_empty() and (_modal_kind != "recovery" or code != _recovery_code):
+		_open_recovery(recovery)
+	elif _modal_kind == "recovery" and code.is_empty():
+		_close_modal()
+	if is_instance_valid(_modal):
+		_hud.hide()
+		_scene.hide()
+		if _modal_kind == "log":
+			_render_log()
+	else:
+		_restore_focus(next_screen != "combat")
+
+
+func has_modal() -> bool:
+	return is_instance_valid(_modal)
+
+
+func inspect(title: String, cards: Array) -> void:
+	_open_modal(title, "cards")
+	if cards.is_empty():
+		_modal_body.add_child(_label("This pile is empty.", 16, MUTED))
+		return
+	var flow := _flow(_modal_body)
+	for card: Dictionary in cards:
+		var face := _card(card)
+		face.pressed.connect(_show_tooltip.bind(card))
+		flow.add_child(face)
+
+
+func _render_hud(model: Dictionary) -> void:
+	_hud.visible = not model.is_empty()
+	if not _hud.visible:
+		return
+	_hud.add_theme_stylebox_override("panel", _box(PANEL, LINE, 0))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	_hud.add_child(_inset(row, 12, 4))
+	var level := str(model.get("level", ""))
+	if not level.is_empty():
+		var region := _label("Act %s\nTrail %s" % [model.get("act", 1), level], 14, GOLD)
+		region.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(region)
+	for player: Dictionary in model.get("players", []):
+		var vitals := _button(str(player.get("name", "Player")), "status-" + str(row.get_child_count()))
+		var hp := int(player.get("hp", 0))
+		var max_hp := maxi(int(player.get("max_hp", 1)), 1)
+		vitals.text += "\n%d / %d HP" % [hp, max_hp]
+		vitals.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var statuses: Array = player.get("statuses", [])
+		var short: PackedStringArray = []
+		var details: PackedStringArray = []
+		for status: Dictionary in statuses:
+			short.append(str(status.get("label", "")))
+			details.append("%s\n%s" % [status.get("label", ""), status.get("detail", "")])
+		if not short.is_empty():
+			vitals.text += "  ·  " + ", ".join(short.slice(0, 2))
+		vitals.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		vitals.tooltip_text = "\n\n".join(details)
+		vitals.pressed.connect(_show_status.bind(str(player.get("name", "Player")), hp, max_hp, statuses))
+		row.add_child(vitals)
+	if model.has("gold"):
+		var gold := _label("%s gold" % model.gold, 15, GOLD)
+		gold.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.add_child(gold)
+	if model.get("menu_available", false):
+		var menu := _button("Menu", "menu")
+		menu.pressed.connect(_submit.bind("menu"))
+		row.add_child(menu)
+	if model.get("recovery_available", false):
+		var recovery := _button("Recovery", "room-code")
+		recovery.pressed.connect(_submit.bind("room-code"))
+		row.add_child(recovery)
+	if not _model.get("log", []).is_empty():
+		var log_button := _button("Log", "battle-log")
+		log_button.tooltip_text = "Open the battle log"
+		log_button.pressed.connect(_open_log)
+		row.add_child(log_button)
+
+
+func _render_scene(model: Dictionary, old_values: Dictionary) -> void:
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 5)
+	_scene.add_child(_inset(layout, 18, 10))
+	var title := _label(str(model.get("title", "")), 29, GOLD)
+	layout.add_child(title)
+	for note_key in ["subtitle", "status"]:
+		var note := str(model.get(note_key, ""))
+		if not note.is_empty():
+			layout.add_child(_label(note, 16, GOLD if note_key == "status" else MUTED))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 11)
+	scroll.add_child(body)
+	var pending := bool(model.get("pending", false))
+	for field: Dictionary in model.get("fields", []):
+		_render_field(body, field, old_values)
+	for group: Dictionary in model.get("groups", []):
+		_render_group(body, group, pending)
+
+
+func _render_field(body: Container, field: Dictionary, old_values: Dictionary) -> void:
+	var id := str(field.id)
+	var label := str(field.get("label", ""))
+	body.add_child(_label(label, 17, PAPER))
+	var value := str(old_values.get(id, field.get("value", "")))
+	if field.has("options"):
+		var options: Array = field.options
+		var available: Array = options.map(func(option: Dictionary) -> String: return str(option.id))
+		if value not in available:
+			value = str(field.get("value", ""))
+		if options.any(func(option: Dictionary) -> bool: return option.has("card")):
+			_render_card_field(body, id, value, options)
+		else:
+			_render_option_field(body, id, value, options)
+		return
+	var editor: Control
+	var readonly := bool(field.get("readonly", false))
+	if field.get("multiline", false):
+		var multiline := TextEdit.new()
+		multiline.text = str(field.get("value", "")) if readonly else value
+		multiline.editable = not readonly
+		multiline.custom_minimum_size.y = 84
+		editor = multiline
+	else:
+		var single_line := LineEdit.new()
+		single_line.text = value
+		single_line.editable = not readonly
+		single_line.max_length = int(field.get("max_length", 0))
+		single_line.custom_minimum_size.y = 38
+		editor = single_line
+	editor.set_meta("run_ui_focus", id)
+	editor.tooltip_text = label
+	body.add_child(editor)
+	_usable.append(editor)
+	_fields[id] = {"editor": editor, "readonly": readonly}
+
+
+func _render_option_field(body: Container, id: String, value: String, options: Array) -> void:
+	var select := OptionButton.new()
+	select.set_meta("run_ui_focus", id)
+	_usable.append(select)
+	select.custom_minimum_size.y = 38
+	var detail := _label("", 15, MUTED)
+	var selected := 0
+	for index in options.size():
+		var option: Dictionary = options[index]
+		select.add_item(str(option.label))
+		select.set_item_metadata(index, str(option.id))
+		select.set_item_tooltip(index, str(option.get("description", "")))
+		if str(option.id) == value:
+			selected = index
+	select.select(selected)
+	_update_option_detail(selected, options, detail)
+	select.item_selected.connect(_update_option_detail.bind(options, detail))
+	body.add_child(select)
+	body.add_child(detail)
+	_fields[id] = {"editor": select}
+
+
+func _update_option_detail(index: int, options: Array, label: Label) -> void:
+	label.text = str(options[index].get("description", "")) if index >= 0 and index < options.size() else ""
+	label.visible = not label.text.is_empty()
+
+
+func _render_card_field(body: Container, id: String, value: String, options: Array) -> void:
+	var flow := _flow(body)
+	var buttons := ButtonGroup.new()
+	var details := _label("", 15, MUTED)
+	body.add_child(details)
+	_fields[id] = {"value": value}
+	for option: Dictionary in options:
+		var option_id := str(option.id)
+		var control: BaseButton
+		if option.has("card"):
+			control = _card(option.card)
+		else:
+			control = _button(str(option.label), id + "-" + option_id)
+		control.set_meta("run_ui_focus", id + "-" + option_id)
+		control.toggle_mode = true
+		control.button_group = buttons
+		control.button_pressed = option_id == value
+		if control is CardFace:
+			control.toggled.connect(_mark_card.bind(control))
+			_mark_card(control.button_pressed, control)
+		control.pressed.connect(_choose_card.bind(id, option, details))
+		flow.add_child(control)
+		if option_id == value:
+			_show_card_choice(option, details)
+
+
+func _choose_card(id: String, option: Dictionary, details: Label) -> void:
+	_fields[id]["value"] = str(option.id)
+	_show_card_choice(option, details)
+
+
+func _show_card_choice(option: Dictionary, details: Label) -> void:
+	var card: Dictionary = option.get("card", {})
+	details.visible = not card.is_empty()
+	if details.visible:
+		details.text = "%s · %s energy\n%s" % [card.get("name", option.label), card.get("cost", ""), card.get("text", "")]
+
+
+func _mark_card(chosen: bool, card: BaseButton) -> void:
+	var default_frame := card.get_theme_stylebox("pressed" if chosen else "disabled") as StyleBoxFlat
+	var frame := default_frame.duplicate() as StyleBoxFlat
+	if chosen:
+		frame.border_color = GOLD
+		frame.set_border_width_all(3)
+	card.add_theme_stylebox_override("normal", frame)
+	if chosen:
+		card.add_theme_stylebox_override("pressed", frame)
+
+
+func _render_group(body: Container, model: Dictionary, pending: bool) -> void:
+	if not str(model.get("title", "")).is_empty():
+		body.add_child(_label(str(model.title), 20, GOLD))
+	if not str(model.get("description", "")).is_empty():
+		body.add_child(_label(str(model.description), 15, MUTED))
+	var flow := _flow(body)
+	for option: Dictionary in model.get("options", []):
+		var id := str(option.id)
+		var label := str(option.label)
+		var detail := str(option.get("description", ""))
+		var blocked := pending or bool(option.get("disabled", false))
+		if option.has("card"):
+			var card_column := VBoxContainer.new()
+			flow.add_child(card_column)
+			var artwork := _card(option.card)
+			artwork.pressed.connect(_show_tooltip.bind(option.card))
+			card_column.add_child(artwork)
+			var buy := _button(label, id)
+			buy.disabled = blocked
+			buy.tooltip_text = detail
+			buy.pressed.connect(_submit.bind(id))
+			card_column.add_child(buy)
+		else:
+			var action := _button(label + ("\n" + detail if not detail.is_empty() else ""), id)
+			action.disabled = blocked
+			action.tooltip_text = detail
+			action.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			if option.get("tone", "") == "primary":
+				action.add_theme_stylebox_override("normal", _box(Color("#344d42"), GOLD))
+			action.custom_minimum_size.x = 184 if not detail.is_empty() else 104
+			action.custom_minimum_size.y = 54 if not detail.is_empty() else 38
+			action.pressed.connect(_submit.bind(id))
+			flow.add_child(action)
+
+
+func _values() -> Dictionary:
+	var values := {}
+	for id: String in _fields:
+		var field: Dictionary = _fields[id]
+		var editor: Control = field.get("editor")
+		if field.has("value"):
+			values[id] = field.value
+		elif editor is OptionButton and editor.selected >= 0:
+			values[id] = editor.get_item_metadata(editor.selected)
+		elif is_instance_valid(editor) and not field.get("readonly", false):
+			values[id] = editor.text
+	return values
+
+
+func _submit(id: String) -> void:
+	if not _model.get("pending", false):
+		action_requested.emit(id, _values())
+
+
+func _private_recovery_field(model: Dictionary) -> Dictionary:
+	for field: Dictionary in model.get("fields", []):
+		if field.get("readonly", false) and field.get("multiline", false):
+			return field
+	return {}
+
+
+func _open_recovery(field: Dictionary) -> void:
+	_open_modal(str(field.get("label", "Private room recovery code")), "recovery")
+	_recovery_code = str(field.value)
+	_modal_body.add_child(_label(str(field.get("description", "Keep this code private.")), 16, MUTED))
+	var text := TextEdit.new()
+	text.text = _recovery_code
+	text.custom_minimum_size.y = 136
+	text.editable = false
+	_modal_body.add_child(text)
+	var copy := _button("Copy private code", "copy-room-code")
+	copy.pressed.connect(_submit.bind("copy-room-code"))
+	_modal_body.add_child(copy)
+
+
+func _dismiss_modal() -> void:
+	var was_recovery := _modal_kind == "recovery"
+	_close_modal()
+	if was_recovery:
+		_submit("room-code")
+
+
+func _open_log() -> void:
+	_open_modal("Battle log", "log")
+	_render_log()
+	_scroll_log_to_end.call_deferred()
+
+
+func _render_log() -> void:
+	var entries: Array = _model.get("log", [])
+	var scrollbar := _modal_scroll.get_v_scroll_bar()
+	var at_end := scrollbar.value >= scrollbar.max_value - scrollbar.page - 2
+	var prior := _modal_scroll.scroll_vertical
+	_clear(_modal_body)
+	for entry: Variant in entries:
+		_modal_body.add_child(_label(str(entry), 16, PAPER))
+	_restore_log_scroll.call_deferred(at_end, prior)
+
+
+func _restore_log_scroll(at_end: bool, previous: int) -> void:
+	if _modal_kind == "log":
+		if at_end:
+			_scroll_log_to_end()
+		else:
+			_modal_scroll.scroll_vertical = previous
+
+
+func _scroll_log_to_end() -> void:
+	if _modal_kind == "log":
+		_modal_scroll.scroll_vertical = int(_modal_scroll.get_v_scroll_bar().max_value)
+
+
+func _show_status(name: String, hp: int, max_hp: int, statuses: Array) -> void:
+	_open_modal(name, "status")
+	_modal_body.add_child(_label("%d / %d HP" % [hp, max_hp], 19, GOLD))
+	for status: Dictionary in statuses:
+		_modal_body.add_child(_label(str(status.get("label", "")), 18, PAPER))
+		_modal_body.add_child(_label(str(status.get("detail", "")), 16, MUTED))
+
+
+func _show_tooltip(card: Dictionary) -> void:
+	# A tall inspection card may be cut off by the viewport. Its own tooltip still
+	# works on hover, while a click or gamepad confirm opens the full card text.
+	if _modal_kind == "cards":
+		var old_detail := _modal_body.get_node_or_null("CardDetails")
+		if is_instance_valid(old_detail):
+			_modal_body.remove_child(old_detail)
+			old_detail.queue_free()
+
+		var detail := _label("%s\n%s" % [card.get("name", ""), card.get("text", "")], 17, PAPER)
+		detail.name = "CardDetails"
+		_modal_body.add_child(detail)
+		_modal_body.move_child(detail, 0)
+		_modal_scroll.scroll_vertical = 0
+	else:
+		_open_modal(str(card.get("name", "")), "card")
+		_modal_body.add_child(_card(card))
+		_modal_body.add_child(_label(str(card.get("text", "")), 17, PAPER))
+
+
+func _open_modal(title: String, kind: String) -> void:
+	_close_modal()
+	_return_focus = get_viewport().gui_get_focus_owner()
+	_return_focus_id = str(_return_focus.get_meta("run_ui_focus", "")) if is_instance_valid(_return_focus) else ""
+	_modal_kind = kind
+	var overlay := ColorRect.new()
+	overlay.color = Color(0.02, 0.04, 0.04, 0.9)
+	add_child(overlay)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_modal = overlay
+	if _scene.visible:
+		_scene.hide()
+	_hud.hide()
+	var shell := PanelContainer.new()
+	overlay.add_child(shell)
+	shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_KEEP_SIZE)
+	shell.offset_left = 26
+	shell.offset_top = 22
+	shell.offset_right = -26
+	shell.offset_bottom = -22
+	shell.add_theme_stylebox_override("panel", _box(INK, LINE, 10))
+	var frame := VBoxContainer.new()
+	shell.add_child(_inset(frame, 14, 12))
+	var heading := HBoxContainer.new()
+	frame.add_child(heading)
+	var label := _label(title, 24, GOLD)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(label)
+	_modal_close = _button("Close", "modal-close")
+	_modal_close.pressed.connect(_dismiss_modal)
+	heading.add_child(_modal_close)
+	_modal_scroll = ScrollContainer.new()
+	_modal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_modal_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_modal_scroll.follow_focus = true
+	frame.add_child(_modal_scroll)
+	_modal_body = VBoxContainer.new()
+	_modal_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body.add_theme_constant_override("separation", 9)
+	_modal_scroll.add_child(_modal_body)
+	_modal_close.grab_focus()
+	modal_changed.emit(true)
+
+
+func _close_modal(restore: bool = true) -> void:
+	if not is_instance_valid(_modal):
+		return
+	remove_child(_modal)
+	_modal.queue_free()
+	_modal = null
+	_modal_kind = ""
+	_hud.visible = not _model.get("hud", {}).is_empty()
+	var screen := str(_model.get("screen", ""))
+	_scene.visible = not screen.is_empty() and (screen != "combat" or not str(_model.get("status", "")).is_empty())
+	if restore:
+		if is_instance_valid(_return_focus) and _return_focus.is_visible_in_tree():
+			_return_focus.grab_focus()
+		else:
+			_preferred_focus = _return_focus_id
+			_restore_focus(screen != "combat")
+	_return_focus = null
+	_return_focus_id = ""
+	_recovery_code = ""
+	modal_changed.emit(false)
+
+
+func _input(event: InputEvent) -> void:
+	if not is_instance_valid(_modal):
+		return
+	if event.is_action_pressed("ui_cancel"):
+		_dismiss_modal()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("ui_focus_next") or event.is_action_pressed("ui_focus_prev"):
+		var controls: Array[Control] = [_modal_close]
+		for child in _modal_body.find_children("*", "Control", true, false):
+			if child.is_visible_in_tree() and (child is TextEdit or child is BaseButton and not child.disabled):
+				controls.append(child)
+		var index := controls.find(get_viewport().gui_get_focus_owner())
+		var direction := -1 if event.is_action_pressed("ui_focus_prev") else 1
+		controls[posmod(index + direction, controls.size())].grab_focus()
+		get_viewport().set_input_as_handled()
+
+
+func _restore_focus(allow_first: bool) -> void:
+	for control in _usable:
+		if not control.is_visible_in_tree() or control is BaseButton and control.disabled:
+			continue
+		if str(control.get_meta("run_ui_focus", "")) == _preferred_focus:
+			control.grab_focus()
+			return
+	if allow_first:
+		for control in _usable:
+			if control.is_visible_in_tree() and (not control is BaseButton or not control.disabled):
+				control.grab_focus()
+				return
+
+
+func _card(model: Dictionary) -> BaseButton:
+	var face := CardFace.new()
+	face.show_card(model)
+	_usable.append(face)
+	return face
+
+
+func _button(label: String, id: String) -> Button:
+	var button := Button.new()
+	button.text = label
+	button.set_meta("run_ui_focus", id)
+	button.custom_minimum_size.y = 34
+	_usable.append(button)
+	return button
+
+
+func _label(value: String, size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	return label
+
+
+func _flow(parent: Container) -> HFlowContainer:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 10)
+	flow.add_theme_constant_override("v_separation", 10)
+	parent.add_child(flow)
+	return flow
+
+
+func _inset(content: Control, horizontal: int, vertical: int) -> MarginContainer:
+	var margins := MarginContainer.new()
+	margins.add_theme_constant_override("margin_left", horizontal)
+	margins.add_theme_constant_override("margin_right", horizontal)
+	margins.add_theme_constant_override("margin_top", vertical)
+	margins.add_theme_constant_override("margin_bottom", vertical)
+	margins.add_child(content)
+	return margins
+
+
+func _clear(container: Node) -> void:
+	for node in container.get_children():
+		container.remove_child(node)
+		node.queue_free()
+
+
+func _box(fill: Color, border: Color, radius: int = 6) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left = 10
+	style.content_margin_right = 10
+	style.content_margin_top = 5
+	style.content_margin_bottom = 5
+	return style
+
+
+func _make_theme() -> Theme:
+	var result := Theme.new()
+	result.default_font_size = 16
+	for kind in ["Button", "OptionButton"]:
+		result.set_color("font_color", kind, PAPER)
+		result.set_color("font_hover_color", kind, PAPER)
+		result.set_color("font_pressed_color", kind, GOLD)
+		result.set_color("font_disabled_color", kind, Color("#aab6ad"))
+		result.set_stylebox("normal", kind, _box(PANEL, LINE))
+		result.set_stylebox("hover", kind, _box(Color("#2c423e"), MUTED))
+		result.set_stylebox("pressed", kind, _box(Color("#334942"), GOLD))
+		result.set_stylebox("disabled", kind, _box(INK, LINE))
+		var focus := _box(Color.TRANSPARENT, GOLD)
+		focus.set_border_width_all(3)
+		result.set_stylebox("focus", kind, focus)
+	return result
