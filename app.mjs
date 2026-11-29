@@ -868,7 +868,10 @@ function merchantShop(state) {
   const buyers = state.players.filter(({ id }) => !ui.room || ui.room.seat === id);
   return `<section class="battle-head"><div><p class="eyebrow">${trailLocation(state.encounter)} · Merchant</p><h1>${escape(merchant.name)}</h1></div>${purse(state)}</section>
     <section class="lobby-panel shop-panel" aria-label="Cards for sale">
-      <div class="shopkeeper"><h2>${escape(merchant.keeper)} <small>Shopkeeper</small></h2><p>“Welcome, travelers. Take a look before you head back into the woods.”</p></div>
+      <div class="shopkeeper">
+        <img src="/assets/charlotte.webp" alt="Charlotte, the shopkeeper, with long black hair" width="384" height="384">
+        <div><h2>${escape(merchant.keeper)} <small>Shopkeeper</small></h2><p>“Welcome, travelers. Take a look before you head back into the woods.”</p></div>
+      </div>
       <p class="muted">Spend from the shared wallet. Each purchase adds one card to its buyer’s deck for this run.</p>
       <div class="shop-stock">${merchant.stock.map(({ id, price }) => {
         const card = CARDS[id];
