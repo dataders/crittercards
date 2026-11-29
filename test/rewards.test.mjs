@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyAction, CARDS, CRITTERS, createRun, levelXp, LEVEL_UP_XP } from '../game.mjs';
 
+import { CAMPAIGN_DRAFT_CARDS, deckLibrary } from '../data.mjs';
+
 const route = (state, routeId = 'steady') => applyAction(state, { type: 'route', player: 0, routeId });
 const draft = (state, choices = {}) => applyAction(state, { type: 'draft', player: 0, perkId: 'fang', ...choices });
 const play = (state, player, target = 0) => applyAction(state, { type: 'play', player, cardIndex: 0, target });
@@ -144,9 +146,9 @@ test('both co-op perk choices count and Bond Ward triggers once per fight', () =
   assert.deepEqual(battle.players.map(({ block }) => block), [0, 0]);
 });
 
-test('standard familiar drafts retain the first three slots and offer any non-signature base card in the fourth', () => {
+test('standard familiar drafts retain the first three slots and offer a legacy wildcard in the fourth', () => {
   const signatures = new Set(Object.values(CRITTERS).map(({ signature }) => signature));
-  const expected = Object.keys(CARDS).filter((id) => !id.endsWith('+') && !signatures.has(id));
+  const expected = Object.keys(CARDS).filter((id) => !id.endsWith('+') && !signatures.has(id) && !CAMPAIGN_DRAFT_CARDS.includes(id));
   const bonusOffers = new Set();
   for (let seed = 0; seed < 512; seed += 1) {
     const won = win(['fox'], 0, 'steady', seed);
@@ -246,5 +248,47 @@ test('Renewal heals two HP per copy after ordinary wins and three after Elites',
     for (const enemy of battle.enemies) { enemy.hp = 1; enemy.block = 0; }
     const reward = play(play(battle, 0), 0, 1);
     assert.equal(reward.players[0].hp, 10 + recovered);
+  }
+});
+
+test('short campaigns offer one new card per battle, rotating through all five costs', () => {
+  const costs = [0, 1, 2, 3, 'X'];
+  assert.equal(CAMPAIGN_DRAFT_CARDS.length, 40);
+  assert.ok(CAMPAIGN_DRAFT_CARDS.every((id) => deckLibrary.has(id)));
+  for (const cost of costs) assert.equal(CAMPAIGN_DRAFT_CARDS.filter((id) => CARDS[id].cost === cost).length, 8);
+
+  const battle = (encounter, options) => {
+    const run = createRun(['fox', 'hare'], 40, undefined, undefined, options);
+    Object.assign(run, { encounter, path: Array(encounter).fill('steady') });
+    const state = route(run);
+    state.players[0].hand = ['jab', 'jab'];
+    for (const enemy of state.enemies) Object.assign(enemy, { hp: 1, block: 0 });
+    return play(play(state, 0), 0, 1);
+  };
+  for (const [encounter, cost] of costs.entries()) {
+    const state = battle(encounter, { shortCampaign: true });
+    const legacy = battle(encounter);
+    assert.equal(state.seed, legacy.seed);
+    for (const [seat, offers] of state.rewardOptions.entries()) {
+      const [card, ...extra] = offers.filter((id) => CAMPAIGN_DRAFT_CARDS.includes(id));
+      assert.deepEqual(extra, []);
+      assert.equal(CARDS[card].cost, seat === 0 ? cost : costs[(encounter + 1) % costs.length]);
+      assert.deepEqual(offers.filter((id) => !CAMPAIGN_DRAFT_CARDS.includes(id)), legacy.rewardOptions[seat]);
+    }
+    const reward = state.rewardOptions[0].find((id) => CAMPAIGN_DRAFT_CARDS.includes(id));
+    assert.ok(draft(state, { cardId: reward }).players[0].deck.includes(reward));
+  }
+});
+
+test('all 40 new cards and their camp upgrades play at the displayed cost', () => {
+  for (const id of CAMPAIGN_DRAFT_CARDS.flatMap((base) => [base, base + '+'])) {
+    const state = route(createRun(['fox', 'hare'], 73));
+    state.players[0].hand = [id];
+    const card = CARDS[id];
+    assert.ok(card.description, id);
+    const next = play(state, 0);
+    assert.equal(next.players[0].energy, card.cost === 'X' ? 0 : 3 - card.cost, id);
+    assert.equal(next.players[0].hand.includes(id), false, id);
+    assert.equal(next.players[0].discardPile.includes(id), !card.exhaust, id);
   }
 });

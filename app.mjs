@@ -6,7 +6,7 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle } from './data.mjs';
+import { CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle } from './data.mjs';
 import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -392,7 +392,7 @@ const cardLibrary = [...deckLibrary];
 const savedCards = readStorage(localStorage, cardKey, []);
 const earnedCards = Object.values(CARD_UNLOCKS).filter((group) =>
   Array.isArray(savedCards) && group.some((id) => savedCards.includes(id))).flat();
-const knownCards = new Set([...BASE_CARDS, ...earnedCards]);
+const knownCards = new Set([...BASE_CARDS, ...earnedCards, ...CAMPAIGN_DRAFT_CARDS]);
 const ui = {
   mode: invite ? 'online' : 'local',
   showSetup: Boolean(invite),
@@ -615,7 +615,7 @@ function deckBuilder(seat, critterId, room) {
     <details class="deck-library" data-view-state="deck-library" ${ui.showLibrary ? 'open' : ''}><summary>Card library · ${knownCards.size} of ${cardLibrary.length} unlocked</summary>
       <ul>${cardLibrary.map((id) => {
         const rival = ENCOUNTERS.flatMap((entry) => entry.enemies).find(({ animal }) => CARD_UNLOCKS[animal]?.includes(id));
-        return `<li><strong>${escape(CARDS[id].name)}</strong> · ${knownCards.has(id) ? formatCard(CARDS[id]) : `Defeat ${escape(rival?.name)} to unlock.`}</li>`;
+        return `<li><strong>${escape(CARDS[id].name)}</strong> · ${knownCards.has(id) ? formatCard(CARDS[id]) : `Defeat ${escape(rival?.name)} to unlock.`}${CAMPAIGN_DRAFT_CARDS.includes(id) ? ' · Campaign draft' : ''}</li>`;
       }).join('')}</ul>
     </details>
     ${room && !room.deck ? `<div class="turn-actions">${button('Confirm deck', 'ready', { style: 'primary', disabled: ui.pending || (Object.hasOwn(COUSINS, critterId) && !room.companions[seat]) })}</div>` : ''}
