@@ -121,7 +121,7 @@ function stopGroups(state, seat) {
   if (!atShop) {
     const heal = Math.min(player.maxHp - player.hp, Math.ceil(player.maxHp * CAMP_HEAL_PERCENT / 100));
     const upgrade = player.deck.flatMap((id, index) => CARDS[id + '+'] ?
-      [choice(`upgrade:${index}`, 'Upgrade ' + CARDS[id].name, '', { card: cardDetails(state, seat, id + '+') })] : []);
+      [choice(`upgrade:${index}`, 'Upgrade', 'Upgrade ' + CARDS[id].name, { card: cardDetails(state, seat, id + '+') })] : []);
     return [
       group('', [choice('heal', heal ? `Rest and restore ${heal} HP` : 'Leave camp', '', { tone: 'primary' })]),
       ...(upgrade.length ? [group('Upgrade a card', upgrade)] : []),
@@ -132,7 +132,7 @@ function stopGroups(state, seat) {
   const cards = MERCHANTS[state.encounter].stock.map(({ id, price }) => {
     const sold = state.soldCards.includes(id);
     const priceLabel = sold ? 'Sold' : `${price} gold`;
-    return choice(`buy:${id}`, `Buy ${CARDS[id].name} · ${priceLabel}`, priceLabel, {
+    return choice(`buy:${id}`, sold ? 'Sold' : `Buy · ${priceLabel}`, `${CARDS[id].name} · ${priceLabel}`, {
       card: cardDetails(state, seat, id), disabled: sold || state.gold < price,
     });
   });
@@ -144,15 +144,15 @@ function stopGroups(state, seat) {
     });
   });
   return [
-    group('', [choice('shop-talk', 'Talk to Charlotte')]),
-    group('Cards', cards),
-    group('Potions', potions, `Used in battle. Your pouch holds ${player.potions?.length ?? 0}/${POTION_LIMIT}.`),
-    group('Remove a card', remove),
-    group('Leave this shop', [
+    group('', [
+      choice('shop-talk', 'Talk to Charlotte'),
       choice('leave-shop', 'Return to the trail', 'Choose a fight for a card reward.', { disabled: seat !== 0, tone: 'primary' }),
       ...(canSkipFight(state) ? [choice(`route:${SKIP_FIGHT_ROUTE}`, 'Continue without fighting',
         'Advance to the next level and skip the card reward.', { disabled: seat !== 0 })] : []),
     ]),
+    group('Cards', cards),
+    group('Potions', potions, `Used in battle. Your pouch holds ${player.potions?.length ?? 0}/${POTION_LIMIT}.`),
+    group('Remove a card', remove),
   ];
 }
 
@@ -182,7 +182,7 @@ function rewardChoices(state, seat, recruits, selections) {
     return choice(key, mutationName(key), [`${animal.role} · ${animal.maxHp} HP.`, skin].filter(Boolean).join(' '));
   })], { value: selections.recruit ?? '' }));
   const detail = [
-    elite ? `Level ${player.level} → ${player.level + 1} · Gain 3 max HP and choose a perk.` : '',
+    elite ? `Level ${player.level} to ${player.level + 1} · Gain 3 max HP and choose a perk.` : '',
     featured ? `Trial cleared. ${CARDS[featured].name} is your featured card option.` : '',
     ...(state.potionFinds ?? []).filter((find) => find.seat === seat).map((find) => `Found ${POTIONS[find.id].name}.`),
     event?.kind === 'mutation' ? `${mutationName(event.id)} joined the collection.` : '',
@@ -297,12 +297,6 @@ export function buildRunUI(state, {
       model.fields = fields;
       model.groups = [group('', [choice('draft', fields.length ? 'Confirm reward' : 'Continue', '', { tone: 'primary' })])];
     }
-  } else if (screen === 'victory' || screen === 'defeat') {
-    model.title = screen === 'victory' ? 'The Hollow Crown falls' : 'The woods close in';
-    model.groups = [group('', [
-      ...(state.players.length === 1 ? [choice('solo-rematch', 'Play again', '', { tone: 'primary' })] : []),
-      choice('leave', 'Return to setup'),
-    ])];
   } else if (screen === 'combat') {
     model.title = state.duel ? '1v1 Duel' : campaignBattleTitle(state, getEncounter(state).name);
   }

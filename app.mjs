@@ -48,7 +48,7 @@ let godotAim = null;
 let godotTurn;
 let godotRunKey;
 let godotRecoveryOpen = false;
-const nativeCampaignPhases = new Set(['route', 'camp', 'shop', 'reward', 'victory', 'defeat']);
+const nativeCampaignPhases = new Set(['combat', 'route', 'camp', 'shop', 'reward']);
 let godotAutosave = false;
 const closeEffectHelp = createEffectHelp(game, document.querySelector('#effect-tooltip'));
 const runTools = document.querySelector('#run-tools');
@@ -1452,7 +1452,7 @@ function godotSceneSeat(state) {
 
 function godotRunModel(state, seat = godotSceneSeat(state)) {
   return buildRunUI(state, {
-    seat, pending: ui.pending, status: ui.error || ui.notice,
+    seat, pending: ui.pending, status: ui.error || (ui.notice === 'Saved game loaded.' ? '' : ui.notice),
     recruits: state.phase === 'reward' ? availableRecruits(state, seat) : [],
     selections: { perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat], cardId: ui.drafts[seat], recruit: ui.recruitSelections[seat] },
     recoveryOpen: godotRecoveryOpen, recoveryCode: ui.room?.seat === 0 ? ui.room.recoveryCode : '',
@@ -1528,8 +1528,6 @@ function godotUiAction(state, action, payload) {
   ui.error = '';
   ui.notice = '';
   startMusic(state);
-  if (action === 'leave') return home();
-  if (action === 'solo-rematch') return home('solo', true, state.players[0]);
   if (action === 'shop-talk') {
     shopTalkReply.textContent = 'Good to see you. What’s on your mind?';
     shopTalk.showModal();

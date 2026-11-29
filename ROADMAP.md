@@ -2,7 +2,7 @@
 
 ## November 28 playtest recovery
 
-The next PR restores the Godot playtest build. Priorities are reliable actions, choices players can understand, and combat results they can account for.
+The combat-rules PR and stacked Godot PR restore the playtest build. The manual-save cleanup can ship independently. Priorities are reliable actions, choices players can understand, and combat results they can account for.
 
 | Order | Work | Acceptance check |
 | --- | --- | --- |

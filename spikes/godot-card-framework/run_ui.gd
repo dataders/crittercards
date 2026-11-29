@@ -333,11 +333,13 @@ func _render_group(body: Container, model: Dictionary, pending: bool) -> void:
 			var card_column := VBoxContainer.new()
 			flow.add_child(card_column)
 			var artwork := _card(option.card)
+			artwork.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			artwork.pressed.connect(_show_tooltip.bind(option.card))
 			card_column.add_child(artwork)
 			var buy := _button(label, id)
 			buy.disabled = blocked
 			buy.tooltip_text = detail
+			buy.accessibility_name = detail if not detail.is_empty() else label
 			buy.pressed.connect(_submit.bind(id))
 			card_column.add_child(buy)
 		else:
