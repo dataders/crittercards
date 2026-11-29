@@ -2034,22 +2034,38 @@ function carryOverDevUnlocks() {
     } else devStatus.textContent = `${CRITTERS[id].name} is unlocked in Dev Box.`;
     render();
   });
-  document.querySelector('#dev-jump').addEventListener('submit', (event) => {
-    event.preventDefault();
+  function runDevJump(getDestination) {
     if (!devUnlocked || ui.room || ui.reconnect) return;
-    const fields = new FormData(event.currentTarget);
     try {
       const existing = ui.run ?? savedRunStatus(localStorage).saved?.state ?? godotSoloSaveStatus(localStorage).saved?.state;
-      const scene = fields.get('scene');
-      let level = Number(fields.get('level'));
+      const { scene, round, level: requestedLevel } = getDestination(existing);
+      let level = requestedLevel;
       if (scene === 'boss') level = Math.ceil(level / LEVELS_PER_ACT) * LEVELS_PER_ACT;
       if (scene === 'merchant' && !Object.hasOwn(MERCHANTS, level - 1)) throw new Error(`Merchant levels: ${Object.keys(MERCHANTS).map((index) => Number(index) + 1).join(', ')}.`);
       if (scene === 'camp' && !CAMPS.includes(level - 1)) throw new Error(`Camp levels: ${CAMPS.map((index) => index + 1).join(', ')}.`);
-      const state = jumpDevBattle(existing?.practiceBot ? null : existing, level, Number(fields.get('round')), { scene });
+      const state = jumpDevBattle(existing?.practiceBot ? null : existing, level, round, { scene });
       loadDevRun(state, `Dev Box · Level ${level}`);
     } catch (error) {
       devStatus.textContent = error.message;
     }
+  }
+  document.querySelector('#dev-jump').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    runDevJump(() => ({ scene: fields.get('scene'), level: Number(fields.get('level')), round: Number(fields.get('round')) }));
+  });
+  document.querySelector('#dev-quick-jump').addEventListener('click', (event) => {
+    const scene = event.target.closest('[data-dev-jump]')?.dataset.devJump;
+    if (!scene) return;
+    runDevJump((existing) => {
+      const current = existing?.encounter ?? 0;
+      if (scene === 'mystery') return { scene, level: current + 1, round: 1 };
+      const stops = scene === 'merchant' ? Object.keys(MERCHANTS).map(Number) : CAMPS;
+      const visited = (scene === 'merchant' ? existing?.visitedShops : existing?.visitedCamps) ?? [];
+      const destination = stops.find((stop) => stop >= current && !visited.includes(stop));
+      if (destination === undefined) throw new Error(`No ${scene} ahead. Choose an earlier level to revisit one.`);
+      return { scene, level: destination + 1, round: 1 };
+    });
   });
 
   const practice = document.querySelector('#dev-practice');

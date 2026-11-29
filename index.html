@@ -70,11 +70,16 @@
         <button class="button button-secondary" type="button" id="dev-unlock-all">Unlock all animals and mutations</button>
       </form>
       <form id="dev-jump" class="form-row">
-        <label class="field">Screen <select name="scene"><option value="combat">Battle</option><option value="boss">Boss battle</option><option value="merchant">Merchant</option><option value="camp">Camp</option><option value="reward">Reward screen</option></select></label>
+        <label class="field">Screen <select name="scene"><option value="combat">Battle</option><option value="boss">Boss battle</option><option value="merchant">Merchant</option><option value="mystery">? Mystery</option><option value="camp">Camp</option><option value="reward">Reward screen</option></select></label>
         <label class="field">Level <input name="level" type="number" required min="1" max="60" step="1" value="1"></label>
         <label class="field">Round <input name="round" type="number" required min="1" max="2147483647" step="1" value="1"></label>
         <button class="button button-primary">Jump to screen</button>
       </form>
+      <div id="dev-quick-jump" class="turn-actions" aria-label="Quick jumps">
+        <button class="button button-secondary" type="button" data-dev-jump="merchant">Next merchant</button>
+        <button class="button button-secondary" type="button" data-dev-jump="mystery">? Mystery</button>
+        <button class="button button-secondary" type="button" data-dev-jump="camp">Next camp</button>
+      </div>
       <details>
         <summary>Practice battle</summary>
         <form id="dev-practice" class="form-row">
