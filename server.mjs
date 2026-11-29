@@ -6,10 +6,12 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGunzip, gzipSync, gunzipSync } from 'node:zlib';
 
-import { advanceDuelFlip, applyAction, botAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor } from './game.mjs';
+import { advanceDuelFlip, applyAction, botAction, createDuel, createRun, duelOpponent, COUSINS, CRITTERS, startingLibraryFor, TRAIL } from './game.mjs';
 
 const roomLifetime = 6 * 60 * 60 * 1000;
 const publicWaitLifetime = 45 * 1000;
+const reconnectGrace = 20000;
+const disconnectAfter = 8000;
 const roomCapacity = 300;
 const jsonLimit = 65536;
 const cachedRecoveryCodes = new WeakMap();
@@ -112,7 +114,7 @@ function createRoom(rooms, { critterId, publicMatch, duel, now }) {
     code, tokens: [token, null], picks: [critterId, null], companions: [null, null],
     dealtDecks: [dealt, null],
     decks: [critterId && !COUSINS[critterId] ? dealt : null, null],
-    state: null, revision: 0, updatedAt: now, publicMatch, duel,
+    state: null, revision: 0, updatedAt: now, lastSeen: [now, null], publicMatch, duel,
   };
   rooms.set(code, room);
   return { ...snapshot(room, 0), token };
@@ -123,6 +125,7 @@ function joinRoom(room, critterId, now) {
   if (critterId !== null) validateCritter(critterId);
   const token = randomBytes(32).toString('base64url');
   room.tokens[1] = token;
+  (room.lastSeen ??= [now, null])[1] = now;
   room.picks[1] = critterId;
   room.dealtDecks[1] = critterId ? startingLibraryFor(critterId) : null;
   room.decks[1] = critterId && !COUSINS[critterId] ? room.dealtDecks[1] : null;
@@ -164,6 +167,10 @@ function snapshot(room, seat) {
     ...(room.duel ? {
       balanced: room.balanced === true, bestOfThree: room.bestOfThree === true,
       seriesScore: room.bestOfThree ? seriesScore(room) : null,
+      seriesRecap: room.bestOfThree ? seriesRecap(room) : null,
+      searchingWithBot: Boolean(room.searchWithBot),
+      humanReady: Boolean(room.waitingHuman),
+      waitingForHost: false,
       serverNow: Date.now(),
     } : {}),
     picks: room.picks,
@@ -222,17 +229,51 @@ function seriesScore(room) {
   return score;
 }
 
+function seriesRecap(room) {
+  const recap = [...(room.seriesGames ?? [])];
+  if (room.state?.phase === 'duelResult') {
+    const { winner, players } = room.state;
+    recap.push({ winner, fighters: players.map(({ critterId, hp, maxHp }) => ({ critterId, hp, maxHp })) });
+  }
+  return recap;
+}
+
+function waitingHumanSnapshot(room) {
+  return { code: room.code, seat: 1, state: null, revision: room.revision, duel: true,
+    publicMatch: true, waitingForHost: true, joined: [true, true], picks: [null, null] };
+}
+
 function startDuel(room) {
   room.state = createDuel([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, Date.now(), {
     firstSeat: room.seriesNextFirst, balanced: room.balanced === true,
   });
   room.state.runId = randomBytes(16).toString('hex');
+  room.graceUsed = [false, false];
   delete room.rematch;
 }
 
 function takeAction(room, seat, action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) {
     throw new RequestError(400, 'Choose an action.');
+  }
+
+  if (['acceptHuman', 'stopBotSearch'].includes(action.type)) {
+    if (seat !== 0 || !room.bot || !room.searchWithBot) throw new RequestError(409, 'The bot queue is closed.');
+    const opponent = room.waitingHuman;
+    if (action.type === 'acceptHuman' && !opponent) throw new RequestError(409, 'That opponent is no longer waiting.');
+    room.searchWithBot = false;
+    delete room.waitingHuman;
+    if (action.type === 'acceptHuman') {
+      room.bot = false;
+      room.tokens[1] = opponent.token;
+      room.lastSeen[1] = opponent.lastSeen;
+      room.picks[1] = null;
+      room.dealtDecks[1] = null;
+      room.decks[1] = null;
+      room.state = null;
+      delete room.rematch;
+    }
+    return;
   }
 
   if (room.state) {
@@ -246,6 +287,7 @@ function takeAction(room, seat, action) {
       if (room.bestOfThree) {
         const score = seriesScore(room);
         room.seriesWins = score.includes(2) ? [0, 0] : score;
+        room.seriesGames = score.includes(2) ? [] : seriesRecap(room);
         room.seriesNextFirst = score.includes(2) ? undefined : 1 - room.state.firstSeat;
       }
       if (room.rematch.every((choice) => choice === 'keep')) {
@@ -286,6 +328,7 @@ function takeAction(room, seat, action) {
     room.dealtDecks[1] = startingLibraryFor(pick);
     room.decks[1] = room.dealtDecks[1];
     room.bot = true;
+    room.searchWithBot = room.duel;
     return;
   }
 
@@ -365,7 +408,67 @@ function updateDuelClock(room, previous, now) {
   if (room.duel && room.state?.phase === 'combat' &&
       (previous?.phase !== 'combat' || previous.activePlayer !== room.state.activePlayer)) {
     room.state.turnDeadline = now + 60000;
+    delete room.state.reconnectUntil;
   }
+}
+
+function advanceDuelClock(room, now) {
+  const state = room.state;
+  if (!room.duel || state?.phase !== 'combat' || now < state.turnDeadline) return;
+  const seat = state.activePlayer;
+  if (!(room.bot && seat === 1) && !room.graceUsed[seat] &&
+      now - room.lastSeen[seat] >= disconnectAfter && now < state.turnDeadline + reconnectGrace) {
+    room.graceUsed[seat] = true;
+    state.turnDeadline += reconnectGrace;
+    state.reconnectUntil = state.turnDeadline;
+  } else {
+    room.state = applyAction(state, { type: 'surrender', player: seat });
+    room.state.duelEnd = 'timeout';
+  }
+  room.revision += 1;
+  room.updatedAt = now;
+}
+
+async function handleDailyBoard(boards, request, response, pathname) {
+  const now = Date.now();
+  const day = new Date(now).toISOString().slice(0, 10);
+  for (const [code, board] of boards) {
+    if (now - board.updatedAt >= 7 * 86400000) boards.delete(code);
+  }
+  const match = /^\/api\/daily-boards\/([A-Z2-9]{10})$/.exec(pathname);
+  if (request.method === 'POST' && pathname === '/api/daily-boards') {
+    if (boards.size >= 200) throw new RequestError(503, 'All daily leaderboards are in use.');
+    let code;
+    do {
+      code = Array.from({ length: 10 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join('');
+    } while (boards.has(code));
+    boards.set(code, { day, entries: new Map(), updatedAt: now });
+    sendJson(response, 201, { code, day, entries: [] });
+    return;
+  }
+  const code = match?.[1];
+  const board = boards.get(code);
+  if (!board) throw new RequestError(404, 'Daily leaderboard not found.');
+  if (board.day !== day) {
+    board.day = day;
+    board.entries.clear();
+  }
+  if (request.method === 'POST') {
+    const { date, name, levels, member } = await readJson(request);
+    if (date !== day || typeof name !== 'string' || !name.trim() || name.trim().length > 24 ||
+        !Number.isInteger(levels) || levels < 0 || levels > TRAIL.length ||
+        typeof member !== 'string' || !/^[\da-f-]{36}$/i.test(member)) {
+      throw new RequestError(400, 'Enter a name and submit a score from today’s challenge.');
+    }
+    if (!board.entries.has(member) && board.entries.size >= 30) throw new RequestError(409, 'This leaderboard is full.');
+    const previous = board.entries.get(member);
+    board.entries.set(member, { name: name.trim(), levels: Math.max(levels, previous?.levels ?? 0) });
+  } else if (request.method !== 'GET') {
+    throw new RequestError(405, 'Method not allowed.');
+  }
+  board.updatedAt = now;
+  const entries = [...board.entries.values()].sort((a, b) => b.levels - a.levels || a.name.localeCompare(b.name));
+  sendJson(response, 200, { code, day, entries });
 }
 
 async function serveStatic(request, response, pathname) {
@@ -451,6 +554,7 @@ async function serveStatic(request, response, pathname) {
 
 export function createGameServer() {
   const rooms = new Map();
+  const dailyBoards = new Map();
   const devPassword = process.env.CRITTERCARDS_DEV_PASSWORD;
   const onRender = process.env.RENDER === 'true';
   const renderHostname = process.env.RENDER_EXTERNAL_HOSTNAME;
@@ -504,6 +608,10 @@ export function createGameServer() {
         return;
       }
 
+      if (pathname === '/api/daily-boards' || pathname.startsWith('/api/daily-boards/')) {
+        await handleDailyBoard(dailyBoards, request, response, pathname);
+        return;
+      }
       const publicMatch = pathname === '/api/matchmaking';
       if (request.method === 'POST' && pathname === '/api/rooms/recover') {
         const { recoveryCode } = await readJson(request);
@@ -522,6 +630,15 @@ export function createGameServer() {
             isWaitingForPublicMatch(room) && (room.duel === true) === duel);
           if (waitingRoom) {
             sendJson(response, 200, joinRoom(waitingRoom, critterId, now));
+            return;
+          }
+          const botRoom = duel && [...rooms.values()].find((room) =>
+            room.bot && room.searchWithBot && !room.waitingHuman && now - room.lastSeen[0] < disconnectAfter);
+          if (botRoom) {
+            const token = randomBytes(32).toString('base64url');
+            botRoom.waitingHuman = { token, lastSeen: now };
+            botRoom.revision += 1;
+            sendJson(response, 200, { ...waitingHumanSnapshot(botRoom), token });
             return;
           }
         }
@@ -553,13 +670,25 @@ export function createGameServer() {
         return;
       }
 
-      const seat = authenticate(room, request);
-      if (room.duel && room.state?.phase === 'combat' && now >= room.state.turnDeadline) {
-        room.state = applyAction(room.state, { type: 'surrender', player: room.state.activePlayer });
-        room.state.duelEnd = 'timeout';
+      if (room.waitingHuman && (now - room.waitingHuman.lastSeen >= publicWaitLifetime ||
+          now - room.lastSeen[0] >= publicWaitLifetime)) {
+        delete room.waitingHuman;
         room.revision += 1;
-        room.updatedAt = now;
       }
+      if (room.waitingHuman && request.headers.authorization === `Bearer ${room.waitingHuman.token}`) {
+        if (operation === 'actions') {
+          if (body.action?.type !== 'leaveBotWait') throw new RequestError(409, 'Wait for the other player to accept.');
+          delete room.waitingHuman;
+          room.revision += 1;
+        } else {
+          room.waitingHuman.lastSeen = now;
+        }
+        sendJson(response, 200, waitingHumanSnapshot(room));
+        return;
+      }
+      const seat = authenticate(room, request);
+      advanceDuelClock(room, now);
+      (room.lastSeen ??= [null, null])[seat] = now;
       const currentState = advanceDuelFlip(room.state, now);
       if (currentState !== room.state) {
         const previous = room.state;

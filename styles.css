@@ -750,6 +750,9 @@ body:not([data-battle-area])::before {
   font-size: .85rem;
 }
 .duel-status time { font-variant-numeric: tabular-nums; }
+.bot-queue { border-block-end: 1px solid var(--line); }
+.series-recap { width: min(100%, 30rem); text-align: start; }
+.series-recap li span { display: block; }
 .godot-battle-log {
   position: relative;
   margin: .15rem .25rem;
