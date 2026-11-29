@@ -410,7 +410,7 @@ export function describeCard(card, attackBonus = 0, { compact = false, solo = fa
   const selfBlock = (card.block ?? 0) + (solo ? (card.allyBlock ?? 0) : 0);
   if (selfBlock) sentences.push(`Gain ${selfBlock} Block.`);
   if (!solo && card.allyBlock) sentences.push(`Give your ally ${card.allyBlock} Block.`);
-  if (card.poison) sentences.push(`Apply ${card.poison} Poison.${compact ? '' : ' ' + COMBAT_TERMS.poison.text}`);
+  if (card.poison) sentences.push(`Give the rival ${card.poison} Poison.${compact ? '' : ' ' + COMBAT_TERMS.poison.text}`);
   const selfHeal = (card.heal ?? 0) + (solo ? (card.allyHeal ?? 0) : 0);
   if (card.guardedHeal) sentences.push(`If you already had Block, heal for ${card.guardedHeal}.`);
   if (selfHeal) sentences.push(`Restore ${selfHeal} HP.`);
@@ -431,7 +431,13 @@ export function describeCard(card, attackBonus = 0, { compact = false, solo = fa
   if (card.openingDrawDenominator) sentences.push(`1 in ${card.openingDrawDenominator} chance to draw in round 1. Otherwise, draw in round ${card.drawRound}.`);
   if (card.exhaust) sentences.push(compact ? 'Exhaust.' : COMBAT_TERMS.exhaust.text);
   if (card.cost === 'X') {
-    sentences.unshift(compact ? 'Repeat per energy spent.' : 'Spend all remaining energy and repeat for each energy spent.');
+    if (compact && sentences.length === 1) {
+      const [effect] = sentences;
+      sentences[0] = `${effect.slice(0, -1)} per energy spent.`;
+    } else {
+      sentences.unshift(compact ? 'Repeat per energy spent.' : 'Spend all remaining energy and repeat for each energy spent.');
+    }
+    if (compact) sentences.push('Spend all energy.');
     if (card.target === 'enemy') sentences.push('If the target falls, repeat on the next living rival.');
   }
   if (!compact && (selfBlock || card.allyBlock || card.stealBlock || card.vulnerableBlock)) {
