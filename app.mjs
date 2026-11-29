@@ -17,7 +17,10 @@ import { captureViewState, restoreViewState, setupSelect } from './view-state.mj
 import { createRoom, dailyLeaderboard, findPublicMatch, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom } from './transport.mjs';
 
 const game = document.querySelector('#game');
-const godotMode = location.pathname === '/godot';
+const godotMode = location.pathname !== '/classic';
+const versionLink = document.querySelector('#game-version-link');
+versionLink.href = godotMode ? '/classic' : '/';
+versionLink.textContent = godotMode ? 'Classic version' : 'Godot version';
 let devAvailable = false;
 let devUnlocked = false;
 fetch('/dev-box/available', { cache: 'no-store' }).then((response) => {
@@ -965,7 +968,8 @@ function renderDailyBoard(board) {
     ? board.entries.map(({ name, levels }) => `<li>${escape(name)} · ${levels} levels cleared</li>`).join('')
     : '<li>No scores posted today.</li>';
   const run = readStorage(localStorage, dailyKey, null);
-  dailyBoardScore.hidden = run?.daily !== board.day || !['victory', 'defeat'].includes(run.phase);
+  dailyBoardScore.hidden = run?.daily !== board.day || !Array.isArray(run.dailyActions) ||
+    !['victory', 'defeat'].includes(run.phase);
 }
 
 async function loadDailyBoard(score) {
@@ -982,7 +986,7 @@ async function loadDailyBoard(score) {
 dailyBoardScore.addEventListener('submit', (event) => {
   event.preventDefault();
   const run = readStorage(localStorage, dailyKey, null);
-  if (!run || !['victory', 'defeat'].includes(run.phase)) return;
+  if (!run || !Array.isArray(run.dailyActions) || !['victory', 'defeat'].includes(run.phase)) return;
   const saved = readStorage(localStorage, dailyBoardKey, {});
   const member = saved.member ?? crypto.randomUUID();
   const name = dailyBoardScore.elements.name.value.trim();
@@ -992,7 +996,7 @@ dailyBoardScore.addEventListener('submit', (event) => {
   }
   writeStorage(localStorage, dailyBoardKey, { member, name });
   loadDailyBoard({
-    date: run.daily, name, member, levels: run.phase === 'victory' ? TRAIL.length : run.encounter,
+    date: run.daily, name, member, actions: run.dailyActions,
   });
 });
 
@@ -1004,6 +1008,20 @@ function seriesRecap(room) {
       <span>${fighters.map(({ critterId, hp, maxHp }) =>
         `${escape(CRITTERS[critterId].name)} ${hp}/${maxHp} HP`).join(' · ')}</span>
     </li>`).join('')}</ol>
+  </details>`;
+}
+
+function duelBreakdown(state) {
+  if (!state.duelStats) return '';
+  return `<details class="series-recap" open><summary>Match breakdown</summary>
+    <div class="duel-breakdown">${state.duelStats.map(({ damage, blocked, cards }, seat) => {
+      const fighter = CRITTERS[state.players[seat].critterId].name;
+      const played = Object.entries(cards).map(([id, count]) => `${escape(CARDS[id].name)} ×${count}`);
+      return `<section><h3>${escape(fighter)} · ${playerName(seat)}</h3>
+        <p>${damage} damage dealt · ${blocked} damage blocked</p>
+        <p>${played.length ? played.join(', ') : 'No cards played'}</p>
+      </section>`;
+    }).join('')}</div>
   </details>`;
 }
 
@@ -1024,6 +1042,7 @@ function conclusion(state) {
       ${state.duelEnd ? `<p>${won ? 'Your opponent' : 'You'} ${state.duelEnd === 'timeout' ? 'ran out of time' : 'surrendered'}.</p>` : ''}
       ${seriesWinner >= 0 ? `<strong>${seriesWinner === ui.room.seat ? 'You won the series!' : 'Your opponent won the series.'}</strong>` : ''}
       ${seriesRecap(ui.room)}
+      ${duelBreakdown(state)}
       ${godotMode ? godotBattleLog(state) : ''}
       ${rematch}
       ${button('Back to title', 'home', { style: 'secondary' })}
@@ -1031,7 +1050,8 @@ function conclusion(state) {
   }
   if (state.daily) return `<section class="end-panel">
     <h1>Daily challenge complete</h1><p>${escape(dailySummary(state))}</p>
-    <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Daily leaderboard', 'daily-board')}${button('Back to title', 'home')}</div>
+    ${!Array.isArray(state.dailyActions) ? '<p>Start a new daily run to post a verified score.</p>' : ''}
+    <div class="turn-actions">${button('Copy daily result', 'share-daily', { style: 'primary' })}${button('Daily leaderboard', 'daily-board')}${!Array.isArray(state.dailyActions) ? button('Start a verified run', 'daily-restart') : ''}${button('Back to title', 'home')}</div>
   </section>`;
   const won = state.phase === 'victory';
   return `<section class="end-panel">
@@ -1528,6 +1548,7 @@ function dispatch(action) {
   try {
     const previous = ui.run;
     ui.run = applyAction(previous, action);
+    if (previous.daily && Array.isArray(previous.dailyActions)) ui.run.dailyActions.push(action);
     acceptState(ui.run, previous);
     if (action.type === 'draft' && previous.players.length === 1 && ['route', 'victory'].includes(ui.run.phase)) {
       if (!advanceSoloRewardSave(localStorage, previous, ui.run, ui.savedRunOrigin ?? 'local')) {
@@ -2075,12 +2096,13 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'online') Object.assign(ui, { mode: 'online', showSetup: true, scrollToTop: true });
-  if (action === 'daily' && !ui.room && !state) {
+  if ((action === 'daily' && !state || action === 'daily-restart' && state?.daily) && !ui.room) {
     const date = new Date().toISOString().slice(0, 10);
     const saved = readStorage(localStorage, dailyKey, null);
     godotAutosave = false;
     ui.mode = 'solo';
-    ui.run = saved?.daily === date ? saved : createDailyRun(date);
+    if (action === 'daily' && saved?.daily === date) ui.run = saved;
+    else ui.run = { ...createDailyRun(date), dailyActions: [] };
     acceptState(ui.run, null);
     startMusic(ui.run);
     render();

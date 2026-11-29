@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceDuelFlip, applyAction, canTakeTurn, createDailyRun, createDuel, duelOpponent } from '../game.mjs';
+import { advanceDuelFlip, applyAction, canTakeTurn, createDailyRun, createDuel, duelOpponent, replayDailyResult } from '../game.mjs';
 import { combat } from '../views.mjs';
 
 function readyDuel(state) {
@@ -25,6 +25,22 @@ test('daily runs share a deck, encounter, and opening hand on the same UTC date'
   assert.deepEqual(applyAction(first, steady), applyAction(second, steady));
   assert.throws(() => applyAction(first, { ...steady, routeId: 'mystery' }), /fixed trail/);
   assert.notEqual(createDailyRun('2026-11-29').seed, first.seed);
+});
+
+test('daily verification derives the score from a finished, legal replay', () => {
+  const date = '2026-11-28';
+  const opening = { type: 'route', player: 0, routeId: 'steady' };
+  const actions = [opening];
+  let state = applyAction(createDailyRun(date), opening);
+  for (let turn = 0; turn < 20 && state.phase === 'combat'; turn++) {
+    const action = { type: 'endTurn', player: 0 };
+    actions.push(action);
+    state = applyAction(state, action);
+  }
+  assert.equal(state.phase, 'defeat');
+  assert.equal(replayDailyResult(date, actions), 0);
+  assert.throws(() => replayDailyResult(date, actions.slice(0, -1)), /Finish the daily challenge/);
+  assert.throws(() => replayDailyResult(date, [{ ...opening, routeId: 'mystery' }]), /fixed trail/);
 });
 
 test('combat starts automatically after a five-second coin flip', () => {
@@ -66,6 +82,9 @@ test('duel combat alternates turns and keeps support effects on the caster', () 
   assert.equal(state.players[0].block, 0);
   assert.equal(state.players[1].hp, state.players[1].maxHp);
   assert.ok(state.log.some((line) => /takes \d+ damage · 1 blocked/.test(line)));
+  assert.equal(state.duelStats[0].blocked, 1);
+  assert.equal(state.duelStats[1].damage, state.players[0].maxHp - state.players[0].hp);
+  assert.deepEqual(state.duelStats[1].cards, { strike: 1 });
 
   state.players[0].hp = 1;
   state = applyAction(state, { type: 'companionStrike', player: 1, target: 0 });

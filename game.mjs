@@ -339,6 +339,22 @@ export function createDailyRun(date) {
   return state;
 }
 
+const dailyActionTypes = new Set(['route', 'play', 'companionStrike', 'usePotion', 'endTurn', 'draft']);
+
+export function replayDailyResult(date, actions) {
+  if (!Array.isArray(actions) || actions.length > 3000) throw new Error('Invalid daily replay length.');
+  let state = createDailyRun(date);
+  for (const action of actions) {
+    if (!action || !dailyActionTypes.has(action.type) || ['victory', 'defeat'].includes(state.phase)) {
+      throw new Error('Invalid daily replay action.');
+    }
+    state = applyAction(state, { ...action, player: 0 });
+  }
+  if (state.phase === 'victory') return TRAIL.length;
+  if (state.phase === 'defeat') return state.encounter;
+  throw new Error('Finish the daily challenge before posting a score.');
+}
+
 export function duelOpponent(state, seat) {
   const { critterId, hp, maxHp, block, vulnerable, frail, poison, marked } = state.players[1 - seat];
   return { animal: critterId, name: CRITTERS[critterId].name, hp, maxHp, block, vulnerable, frail, poison, marked, intent: null };
@@ -350,6 +366,7 @@ export function createDuel(critterIds, seed, decks, companions, now = Date.now()
   Object.assign(state, {
     duel: true, phase: 'duelFlip', round: 1, firstSeat, balanced,
     startsAt: now + 5000, combatEffects: [],
+    duelStats: critterIds.map(() => ({ damage: 0, blocked: 0, cards: {} })),
   });
   for (const player of state.players) {
     if (balanced) player.hp = player.maxHp = 40;
@@ -373,6 +390,7 @@ function beginDuelTurn(state, seat) {
     const damage = Math.min(player.hp, player.poison);
     player.hp -= damage;
     player.poison -= 1;
+    if (state.duelStats) state.duelStats[1 - seat].damage += damage;
     log(state, `${critterName(player)} loses ${damage} HP to Poison.`);
     if (player.hp === 0) {
       finishDuel(state, 1 - seat);
@@ -416,8 +434,17 @@ function applyDuelAction(state, action) {
   }
   const opponent = duelOpponent(next, action.player);
   next.enemies = [opponent];
-  if (action.type === 'play') playCard(next, action);
-  else if (action.type === 'companionStrike') playCompanionMove(next, action);
+  const card = player.hand[action.cardIndex];
+  const actingStats = next.duelStats?.[action.player];
+  const recordDamage = actingStats ? (_target, blocked, hpLoss) => {
+    actingStats.damage += hpLoss;
+    next.duelStats[1 - action.player].blocked += blocked;
+  } : undefined;
+  if (action.type === 'play') {
+    playCard(next, action, recordDamage);
+    if (actingStats) actingStats.cards[card] = (actingStats.cards[card] ?? 0) + 1;
+  }
+  else if (action.type === 'companionStrike') playCompanionMove(next, action, recordDamage);
   else throw new Error('Choose a duel action.');
 
   const defender = next.players[1 - action.player];

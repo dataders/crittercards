@@ -753,6 +753,8 @@ body:not([data-battle-area])::before {
 .bot-queue { border-block-end: 1px solid var(--line); }
 .series-recap { width: min(100%, 30rem); text-align: start; }
 .series-recap li span { display: block; }
+.duel-breakdown { display: grid; gap: .65rem; margin-block: .5rem; }
+.duel-breakdown p { margin: .2rem 0; }
 .godot-battle-log {
   position: relative;
   margin: .15rem .25rem;
