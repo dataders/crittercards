@@ -429,26 +429,8 @@ function advanceDuelClock(room, now) {
   room.updatedAt = now;
 }
 
-async function handleDailyBoard(boards, request, response, pathname) {
-  const now = Date.now();
-  const day = new Date(now).toISOString().slice(0, 10);
-  for (const [code, board] of boards) {
-    if (now - board.updatedAt >= 7 * 86400000) boards.delete(code);
-  }
-  const match = /^\/api\/daily-boards\/([A-Z2-9]{10})$/.exec(pathname);
-  if (request.method === 'POST' && pathname === '/api/daily-boards') {
-    if (boards.size >= 200) throw new RequestError(503, 'All daily leaderboards are in use.');
-    let code;
-    do {
-      code = Array.from({ length: 10 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join('');
-    } while (boards.has(code));
-    boards.set(code, { day, entries: new Map(), updatedAt: now });
-    sendJson(response, 201, { code, day, entries: [] });
-    return;
-  }
-  const code = match?.[1];
-  const board = boards.get(code);
-  if (!board) throw new RequestError(404, 'Daily leaderboard not found.');
+async function handleDailyBoard(board, request, response) {
+  const day = new Date().toISOString().slice(0, 10);
   if (board.day !== day) {
     board.day = day;
     board.entries.clear();
@@ -460,15 +442,14 @@ async function handleDailyBoard(boards, request, response, pathname) {
         typeof member !== 'string' || !/^[\da-f-]{36}$/i.test(member)) {
       throw new RequestError(400, 'Enter a name and submit a score from today’s challenge.');
     }
-    if (!board.entries.has(member) && board.entries.size >= 30) throw new RequestError(409, 'This leaderboard is full.');
     const previous = board.entries.get(member);
     board.entries.set(member, { name: name.trim(), levels: Math.max(levels, previous?.levels ?? 0) });
   } else if (request.method !== 'GET') {
     throw new RequestError(405, 'Method not allowed.');
   }
-  board.updatedAt = now;
-  const entries = [...board.entries.values()].sort((a, b) => b.levels - a.levels || a.name.localeCompare(b.name));
-  sendJson(response, 200, { code, day, entries });
+  const ranked = [...board.entries].sort(([, a], [, b]) => b.levels - a.levels || a.name.localeCompare(b.name));
+  if (ranked.length > 1000) board.entries.delete(ranked.at(-1)[0]);
+  sendJson(response, 200, { day, entries: ranked.slice(0, 100).map(([, entry]) => entry) });
 }
 
 async function serveStatic(request, response, pathname) {
@@ -554,7 +535,7 @@ async function serveStatic(request, response, pathname) {
 
 export function createGameServer() {
   const rooms = new Map();
-  const dailyBoards = new Map();
+  const dailyBoard = { day: null, entries: new Map() };
   const devPassword = process.env.CRITTERCARDS_DEV_PASSWORD;
   const onRender = process.env.RENDER === 'true';
   const renderHostname = process.env.RENDER_EXTERNAL_HOSTNAME;
@@ -608,8 +589,8 @@ export function createGameServer() {
         return;
       }
 
-      if (pathname === '/api/daily-boards' || pathname.startsWith('/api/daily-boards/')) {
-        await handleDailyBoard(dailyBoards, request, response, pathname);
+      if (pathname === '/api/daily-leaderboard') {
+        await handleDailyBoard(dailyBoard, request, response);
         return;
       }
       const publicMatch = pathname === '/api/matchmaking';
