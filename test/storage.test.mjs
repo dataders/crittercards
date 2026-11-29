@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { advanceDuelFlip, applyAction, createDuel, createRun, migrateCampaignRun, MERCHANTS, TRAIL } from '../game.mjs';
 import { DAILY_LEVELS, SKIP_FIGHT_ROUTE } from '../data.mjs';
-import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, restoreSaveBackup, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
+import { advanceSoloRewardSave, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, restoreSaveBackup, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
 
 const saved = (state) => JSON.parse(JSON.stringify({ version: 1, state }));
 const apply = (state, action) => applyAction(state, { player: 0, ...action });
@@ -54,6 +54,25 @@ test('classic checkpoints and Godot autosaves can coexist and are validated sepa
   records.set(godotSoloSaveKey, JSON.stringify(classic.state));
   assert.deepEqual(godotSoloSaveStatus(storage), { corrupt: true });
   assert.deepEqual(savedRunStatus(storage), { saved: classic });
+});
+
+test('discarding a manual save requires confirmation and preserves autosave data', () => {
+  const manual = JSON.stringify(saved(createRun(['fox'], 41)));
+  const autosave = JSON.stringify(createRun(['hare'], 52));
+  const records = new Map([[saveKey, manual], [godotSoloSaveKey, autosave]]);
+  const storage = { getItem: (key) => records.get(key) ?? null, removeItem: (key) => records.delete(key) };
+
+  assert.equal(discardManualSave(storage, () => false), 'cancelled');
+  assert.equal(records.get(saveKey), manual);
+  const replacement = JSON.stringify(saved(createRun(['fox'], 63)));
+  assert.equal(discardManualSave(storage, () => { records.set(saveKey, replacement); return true; }), 'changed');
+  assert.equal(records.get(saveKey), replacement);
+  assert.equal(discardManualSave(storage, () => true), 'discarded');
+  assert.equal(records.has(saveKey), false);
+  assert.equal(records.get(godotSoloSaveKey), autosave);
+  records.set(saveKey, '{');
+  assert.equal(discardManualSave(storage, () => assert.fail('Corrupt save prompted')), 'failed');
+  assert.equal(records.get(saveKey), '{');
 });
 
 test('saved runs round-trip through all resumable phases and legacy optional fields', () => {
