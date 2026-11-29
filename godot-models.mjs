@@ -3,7 +3,7 @@ import {
   freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveOutcome, previewRoundDamage, regularWinsUntilLevelUp,
 } from './game.mjs';
 import {
-  ACTS, bossPerkOptions, DAILY_LEVELS, briarHealer, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
+  ACTS, bossPerkOptions, DAILY_LEVELS, campaignActEncounters, briarHealer, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
   COMPANION_ABILITIES, CRITTERS, getCompanionDescription, getEncounter, hardPerkOptions, hasMysteryRoute,
   isEliteRoute, levelPerkChoices, matchup, MERCHANTS, MUTATIONS, parseRecruitKey, potionPrice, POTIONS,
   POTION_LIMIT, rivalHealth, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition, TRAIL, TYPES,
@@ -142,7 +142,7 @@ function routeGroups(state, seat, { owned, progress }) {
   return groups;
 }
 
-function stopGroups(state, seat, sharedShop) {
+function stopGroups(state, seat, sharedShop, showShopUpgrades) {
   const player = state.players[seat];
   const atShop = state.phase === 'shop';
   const buyerSuffix = sharedShop ? `:${seat}` : '';
@@ -163,8 +163,9 @@ function stopGroups(state, seat, sharedShop) {
   const cards = MERCHANTS[state.encounter].stock.map(({ id, price }) => {
     const sold = state.soldCards.includes(id);
     const priceLabel = sold ? 'Sold' : `${price} gold`;
-    return choice(`buy:${id}${buyerSuffix}`, sold ? 'Sold' : `Buy · ${priceLabel}`, `${CARDS[id].name} · ${priceLabel}`, {
-      card: cardDetails(state, seat, id), disabled: sold || state.gold < price,
+    const preview = showShopUpgrades && CARDS[id + '+'] ? id + '+' : id;
+    return choice(`buy:${id}${buyerSuffix}`, sold ? 'Sold' : `Buy ${CARDS[id].name} · ${priceLabel}`, `${CARDS[id].name} · ${priceLabel}`, {
+      card: cardDetails(state, seat, preview), disabled: sold || state.gold < price,
     });
   });
   const potions = Object.entries(POTIONS).map(([id, potion]) => {
@@ -180,6 +181,7 @@ function stopGroups(state, seat, sharedShop) {
     group('', [
       ...(sharedShop ? [choice(`shop-seat:${buyer.id}`, `Shop for ${name(buyer.critterId)} · Player ${buyer.id + 1}`)] : []),
       choice('shop-talk', 'Talk to Charlotte'),
+      choice('shop-upgrades', showShopUpgrades ? 'Show base cards' : 'Preview upgraded cards'),
       choice('leave-shop', 'Return to the trail', 'Choose a fight for a card reward.', { disabled: !canLead, tone: 'primary' }),
       ...(canSkipFight(state) ? [choice(`route:${SKIP_FIGHT_ROUTE}`, 'Continue without fighting',
         'Advance to the next level and skip the card reward.', { disabled: !canLead })] : []),
@@ -321,7 +323,7 @@ export function buildCombatUI(state, { seat = 0, pending = false, selection = nu
 }
 
 export function buildRunUI(state, {
-  seat = 0, pending = false, status = '', recruits = [], recruitment = { owned: new Set(), progress: {} }, selections = {}, recoveryCode = '', recoveryOpen = false, sharedScreen = false,
+  seat = 0, pending = false, status = '', dailyBest, showShopUpgrades = false, showActMap = false, recruits = [], recruitment = { owned: new Set(), progress: {} }, selections = {}, recoveryCode = '', recoveryOpen = false, sharedScreen = false,
 } = {}) {
   if (!state) return null;
   const screen = state.phase;
@@ -337,7 +339,20 @@ export function buildRunUI(state, {
     const wins = regularWinsUntilLevelUp(state);
     const progress = wins === null ? 'Elite fights earn level-up XP.' : `${wins} regular ${wins === 1 ? 'win' : 'wins'} to level up.`;
     model.subtitle = `${seat === 0 ? 'Choose one option.' : 'Player 1 chooses the next route.'} ${progress}`;
-    model.groups = routeGroups(state, seat, recruitment);
+    if (showActMap) {
+      const levels = state.daily ? Array.from({ length: DAILY_LEVELS }, (_, index) => index)
+        : campaignActEncounters(actIndex, state.shortCampaign);
+      model.key += ':map';
+      model.title = state.daily ? 'Daily Challenge map' : `${ACTS[actIndex].name} map`;
+      model.subtitle = levels.map((encounter, index) => {
+        const route = routesForCampaignLevel(encounter, state.shortCampaign).find(({ id }) => id === state.path[encounter]);
+        const label = state.daily ? 'Fight' : 'Level';
+        return `${label} ${index + 1} · ${encounter === state.encounter ? 'Current' : encounter < state.encounter ? route?.name ?? 'Passed' : 'Ahead'}`;
+      }).join('\n');
+      model.groups = [group('', [choice('act-map', 'Back to routes')])];
+    } else {
+      model.groups = [...routeGroups(state, seat, recruitment), group('', [choice('act-map', 'View act map')])];
+    }
   } else if (screen === 'camp' || screen === 'shop') {
     const sharedShop = screen === 'shop' && sharedScreen && state.players.length === 2;
     model.title = screen === 'shop' ? MERCHANTS[state.encounter].name : 'Campfire';
@@ -346,7 +361,7 @@ export function buildRunUI(state, {
       model.subtitle = screen === 'camp' ? 'Choose one camp action.' : seat === 0 ? '' : 'Player 1 chooses when to leave.';
       if (sharedShop) model.subtitle = `Shopping for ${name(state.players[seat].critterId)} · Player ${seat + 1}`;
       if (screen === 'shop') model.portrait = 'charlotte';
-      model.groups = stopGroups(state, seat, sharedShop);
+      model.groups = stopGroups(state, seat, sharedShop, showShopUpgrades);
     }
   } else if (screen === 'reward') {
     const event = state.mysteryReward;
@@ -358,6 +373,16 @@ export function buildRunUI(state, {
       model.fields = fields;
       model.groups = [group('', [choice('draft', fields.length ? 'Confirm reward' : 'Continue', '', { tone: 'primary' })])];
     }
+  } else if (state.daily && ['victory', 'defeat'].includes(screen)) {
+    const won = state.encounter + Number(screen === 'victory');
+    model.title = state.dailyPractice ? 'Daily practice complete' : 'Daily challenge complete';
+    model.subtitle = `${state.daily} UTC · ${won}/${DAILY_LEVELS} fights won`;
+    if (dailyBest !== undefined) model.subtitle += ` · Personal best ${dailyBest}/${DAILY_LEVELS}`;
+    const options = state.dailyPractice
+      ? [choice('daily-practice', 'Practice again'), choice('daily-result', 'Ranked result')]
+      : [choice('share-daily', 'Copy result'), choice('daily-practice', 'Daily practice'), choice('daily-board', 'Leaderboard'),
+        ...(!Array.isArray(state.dailyActions) ? [choice('daily-restart', 'Start a verified run')] : [])];
+    model.groups = [group('', [...options, choice('home', 'Back to title')])];
   } else if (screen === 'combat') {
     model.title = state.duel ? '1v1 Duel' : campaignBattleTitle(state, getEncounter(state).name);
   }

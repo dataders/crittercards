@@ -29,9 +29,10 @@ func show_card(info: Dictionary) -> void:
 	var kind := str(info.get("type", ""))
 	var rarity := str(info.get("rarity", ""))
 	var metadata := PackedStringArray()
+	var categories := PackedStringArray()
 	for entry in [kind.capitalize(), rarity]:
 		if not entry.is_empty():
-			metadata.append(entry)
+			categories.append(entry)
 	var count := int(info.get("count", 1))
 	if count > 1:
 		metadata.append("×%d" % count)
@@ -45,12 +46,14 @@ func show_card(info: Dictionary) -> void:
 	illustration.texture = _artwork(info)
 	var energy := "Spends all remaining energy" if cost == "X" else "%s energy" % cost
 	var description := "%s\n%s\n%s" % [title, energy, detail] if not cost.is_empty() else "%s\n%s" % [title, detail]
+	if not categories.is_empty():
+		description += "\n" + " · ".join(categories)
 	tooltip_text = description
 	accessibility_name = description.replace("\n", ". ")
 
 	var frame := StyleBoxFlat.new()
 	frame.bg_color = CARD_COLORS.get(kind, Color("#30443b"))
-	frame.border_color = Color("#e6c179") if rarity in ["Signature", "Special"] else Color("#9eb5a1")
+	frame.border_color = Color("#e6c179") if rarity == "Signature" else Color("#86bee2") if rarity == "Special" else Color("#9eb5a1")
 	frame.set_border_width_all(2)
 	frame.set_corner_radius_all(7)
 	add_theme_stylebox_override("normal", frame)
