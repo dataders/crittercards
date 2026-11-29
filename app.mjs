@@ -6,8 +6,8 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute } from './data.mjs';
-import { dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
+import { deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle } from './data.mjs';
+import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
@@ -436,7 +436,7 @@ function updateRecruitProgress(state) {
   if (completed > previous) {
     current.runs[runKey] = completed;
     for (let level = previous; level < completed; level++) {
-      if (['mystery', SKIP_FIGHT_ROUTE].includes(state.path[level])) continue;
+      if ([null, 'mystery', SKIP_FIGHT_ROUTE].includes(state.path[level])) continue;
       current.wins += 1;
       if (trailPosition(level).bossLevel) current.clears += 1;
     }
@@ -619,8 +619,8 @@ function deckBuilder(seat, critterId, room) {
 
 function soloGoalsPanel() {
   return `<details class="solo-goals" data-view-state="solo-goals">
-    <summary>Solo trail goals · Best: ${soloProgress.bestLevel}/${TRAIL.length} levels</summary>
-    <ul>${soloGoals(soloProgress).map(({ label, complete }) =>
+    <summary>Solo trail goals · Best: ${campaignBestLevel(soloProgress)}/${CAMPAIGN_LEVELS} levels</summary>
+    <ul>${soloGoals(soloProgress, true).map(({ label, complete }) =>
       `<li><strong>${complete ? 'Complete' : 'Open'}</strong> · ${escape(label)}</li>`).join('')}</ul>
   </details>`;
 }
@@ -739,17 +739,16 @@ async function checkInvite() {
 function trailMap(state) {
   const canLead = !ui.pending && (!ui.room || ui.room.seat === 0);
   const { actIndex, act } = trailPosition(state.encounter);
-  const first = actIndex * LEVELS_PER_ACT;
+  const levels = campaignActEncounters(actIndex, state.shortCampaign);
   const area = areaScenes[actIndex];
-  const actRoutes = TRAIL.slice(first, first + LEVELS_PER_ACT);
-  const currentIndex = state.encounter - first;
+  const currentIndex = levels.indexOf(state.encounter);
   return `<section class="area-overview" aria-labelledby="area-title">
       <img class="area-art" src="assets/${area.image}" alt="${escape(area.alt)}" width="1536" height="1024" fetchpriority="high">
       <div class="area-copy">
         <p class="eyebrow">${state.daily ? `${state.dailyPractice ? 'Daily practice' : 'Daily challenge'} · ${escape(state.daily)} UTC` : `Act ${actIndex + 1} · Choose your route`}</p>
         <h1 id="area-title" tabindex="-1">${escape(act.name)}</h1>
         <p>${escape(area.description)}</p>
-        <p class="area-boss">Level ${LEVELS_PER_ACT} · ${escape(act.boss)}</p>
+        <p class="area-boss">Level ${levels.length} · ${escape(act.boss)}</p>
       </div>
       ${purse(state)}
     </section>
@@ -761,17 +760,16 @@ function trailMap(state) {
       <p>Defeat rivals in an Elite fight to earn XP.</p>
     </section>
     ${ui.room?.seat === 1 ? '<p class="muted trail-wait">Player 1 chooses the next stop.</p>' : ''}
-    <ol class="trail-ladder current-route" aria-label="Current route" start="${currentIndex + 1}">${renderLevel(actRoutes[currentIndex], currentIndex)}</ol>
-    <details class="campaign-map" data-view-state="campaign-map"><summary>Act map</summary><ol class="act-levels">${actRoutes.map((_, index) => {
-      const level = first + index;
-      const route = actRoutes[index].find(({ id }) => id === state.path[level]);
+    <ol class="trail-ladder current-route" aria-label="Current route" start="${currentIndex + 1}">${renderLevel(TRAIL[state.encounter], currentIndex)}</ol>
+    <details class="campaign-map" data-view-state="campaign-map"><summary>Act map</summary><ol class="act-levels">${levels.map((level, index) => {
+      const route = TRAIL[level].find(({ id }) => id === state.path[level]);
       const routeName = state.path[level] === SKIP_FIGHT_ROUTE ? 'Passed without fighting' : route?.name;
-      return `<li ${level === state.encounter ? 'aria-current="step"' : ''}><strong>${index + 1}</strong> <span>${routeName ? escape(routeName) : level === state.encounter ? 'Current level' : index === LEVELS_PER_ACT - 1 ? escape(act.boss) : 'Ahead'}</span></li>`;
+      return `<li ${level === state.encounter ? 'aria-current="step"' : ''}><strong>${index + 1}</strong> <span>${routeName ? escape(routeName) : level === state.encounter ? 'Current level' : index === levels.length - 1 ? escape(act.boss) : 'Ahead'}</span></li>`;
     }).join('')}</ol></details>`;
 
   function renderLevel(routes, index) {
-    const level = first + index;
-    const bossLevel = index === LEVELS_PER_ACT - 1;
+    const level = levels[index];
+    const bossLevel = index === levels.length - 1;
     const merchant = !state.daily && MERCHANTS[level];
     const visited = state.visitedShops.includes(level);
     const camp = !state.daily && CAMPS.includes(level);
@@ -836,7 +834,7 @@ function trailMap(state) {
 
 function campScreen(state) {
   const outcomes = { heal: 'Rested', upgrade: 'Card upgraded', remove: 'Card removed' };
-  return `<section class="battle-head"><div><p class="eyebrow">${trailLocation(state.encounter)} · Camp</p><h1>Rest by the fire</h1></div>${purse(state)}</section>
+  return `<section class="battle-head"><div><p class="eyebrow">${trailLocation(state.encounter, state.shortCampaign)} · Camp</p><h1>Rest by the fire</h1></div>${purse(state)}</section>
     <div class="reward-panel camp-panel"><p>Each familiar chooses one. Your choice lasts for this run.</p>
       ${state.players.map((player, seat) => {
         const enabled = !ui.pending && !state.campChoices[seat] && (!ui.room || ui.room.seat === seat);
@@ -875,7 +873,7 @@ function merchantShop(state) {
   const merchant = MERCHANTS[state.encounter];
   const canLead = !ui.pending && (!ui.room || ui.room.seat === 0);
   const buyers = state.players.filter(({ id }) => !ui.room || ui.room.seat === id);
-  return `<section class="battle-head"><div><p class="eyebrow">${trailLocation(state.encounter)} · Merchant</p><h1>${escape(merchant.name)}</h1></div>${purse(state)}</section>
+  return `<section class="battle-head"><div><p class="eyebrow">${trailLocation(state.encounter, state.shortCampaign)} · Merchant</p><h1>${escape(merchant.name)}</h1></div>${purse(state)}</section>
     <section class="lobby-panel shop-panel" aria-label="Cards for sale">
       <div class="shopkeeper">
         <button type="button" class="shopkeeper-portrait" data-do="shop-talk" aria-haspopup="dialog">
@@ -1329,7 +1327,7 @@ function conclusion(state) {
   return `<section class="end-panel">
     <p class="eyebrow">${won ? 'Trail complete' : 'Run ended'}</p>
     <h1>${won ? 'The Hollow Crown falls' : 'The woods close in'}</h1>
-    <p>${won ? `Your party defeated ${escape(ACTS.at(-1).boss)} and cleared all ${TRAIL.length} levels.` : `The pack fell in ${trailLocation(state.encounter)}. Recruits you found on this run are still in your collection.`}</p>
+    <p>${won ? `Your party defeated ${escape(ACTS.at(-1).boss)} and cleared all ${state.shortCampaign ? CAMPAIGN_LEVELS : TRAIL.length} levels.` : `The pack fell in ${trailLocation(state.encounter, state.shortCampaign)}. Recruits you found on this run are still in your collection.`}</p>
     ${recruitment()}
     ${cardReveal(ui.newCards)}
     <p class="collection-status"><strong>${collectionCount()} / ${Object.keys(CRITTER_UNLOCKS).length}</strong> creatures recruited</p>
@@ -1474,7 +1472,7 @@ function updateGodotBattle(state, primary) {
     return previewMoveDamage(state, action)?.[target] ?? null;
   };
   godotDelivery?.(JSON.stringify({
-    active: true, enabled, targeting: godotAim !== null, round: state.round, title: state.duel ? '1v1 Duel' : getEncounter(state).name,
+    active: true, enabled, targeting: godotAim !== null, round: state.round, title: state.duel ? '1v1 Duel' : campaignBattleTitle(state, getEncounter(state).name),
     compact: compactCombat.matches,
     area: trailPosition(state.encounter).actIndex,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -1864,8 +1862,9 @@ document.querySelector('#save-export').addEventListener('click', () => {
     const data = Object.fromEntries(Object.entries(backupKeys).map(([field, key]) => [field, readStorage(localStorage, key, null)]));
     const active = !ui.room && ui.run && !ui.run.daily ? savedCheckpoint(ui.run) : null;
     if (active && validateSavedRun(active)) data.save = active;
-    const source = JSON.stringify({ format: 'crittercards-save', version: 1, data });
-    parseSaveBackup(source);
+    const backup = { format: 'crittercards-save', version: 1, data };
+    backup.data = parseSaveBackup(JSON.stringify(backup));
+    const source = JSON.stringify(backup);
     const file = URL.createObjectURL(new Blob([source], { type: 'application/json' }));
     const download = document.createElement('a');
     download.href = file;
@@ -2050,41 +2049,56 @@ function carryOverDevUnlocks() {
     } else devStatus.textContent = `${CRITTERS[id].name} is unlocked in Dev Box.`;
     render();
   });
+  const devJump = document.querySelector('#dev-jump');
+  function devCampaign() {
+    const existing = ui.run ?? savedRunStatus(localStorage).saved?.state ?? godotSoloSaveStatus(localStorage).saved?.state;
+    const run = existing?.practiceBot ? null : existing;
+    return { run, shortCampaign: run ? run.shortCampaign === true : true };
+  }
+
   function runDevJump(getDestination) {
     if (!devUnlocked || ui.room || ui.reconnect) return;
     try {
-      const existing = ui.run ?? savedRunStatus(localStorage).saved?.state ?? godotSoloSaveStatus(localStorage).saved?.state;
-      const { scene, round, level: requestedLevel } = getDestination(existing);
-      let level = requestedLevel;
-      if (scene === 'boss') level = Math.ceil(level / LEVELS_PER_ACT) * LEVELS_PER_ACT;
-      if (scene === 'merchant' && !Object.hasOwn(MERCHANTS, level - 1)) throw new Error(`Merchant levels: ${Object.keys(MERCHANTS).map((index) => Number(index) + 1).join(', ')}.`);
-      if (scene === 'camp' && !CAMPS.includes(level - 1)) throw new Error(`Camp levels: ${CAMPS.map((index) => index + 1).join(', ')}.`);
-      const state = jumpDevBattle(existing?.practiceBot ? null : existing, level, round, { scene });
-      loadDevRun(state, `Dev Box · Level ${level}`);
+      const { run, shortCampaign } = devCampaign();
+      const levels = ACTS.flatMap((_, index) => campaignActEncounters(index, shortCampaign));
+      const { scene, round, encounter } = getDestination(run, levels);
+      if (!levels.includes(encounter)) throw new Error(`Choose a level from 1 to ${levels.length}.`);
+      if (scene === 'merchant' && !Object.hasOwn(MERCHANTS, encounter)) throw new Error(`Merchant levels: ${levels.flatMap((id, index) => MERCHANTS[id] ? [index + 1] : []).join(', ')}.`);
+      if (scene === 'camp' && !CAMPS.includes(encounter)) throw new Error(`Camp levels: ${levels.flatMap((id, index) => CAMPS.includes(id) ? [index + 1] : []).join(', ')}.`);
+      const state = jumpDevBattle(run ?? createRun(['fox'], Date.now(), undefined, undefined, { shortCampaign }), encounter + 1, round, { scene });
+      loadDevRun(state, `Dev Box · Level ${levels.indexOf(encounter) + 1}`);
     } catch (error) {
       devStatus.textContent = error.message;
     }
   }
-  document.querySelector('#dev-jump').addEventListener('submit', (event) => {
+  devTools.addEventListener('toggle', () => {
+    if (devTools.open) devJump.elements.level.max = devCampaign().shortCampaign ? CAMPAIGN_LEVELS : TRAIL.length;
+  });
+  devJump.addEventListener('submit', (event) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    runDevJump(() => ({ scene: fields.get('scene'), level: Number(fields.get('level')), round: Number(fields.get('round')) }));
+    runDevJump((_, levels) => {
+      const scene = fields.get('scene');
+      const selected = levels[Number(fields.get('level')) - 1];
+      const encounter = scene === 'boss' ? levels.find((id) => id >= selected && trailPosition(id).bossLevel) : selected;
+      return { scene, encounter, round: Number(fields.get('round')) };
+    });
   });
   document.querySelector('#dev-quick-jump').addEventListener('click', (event) => {
     const scene = event.target.closest('[data-dev-jump]')?.dataset.devJump;
     if (!scene) return;
-    runDevJump((existing) => {
+    runDevJump((existing, levels) => {
       const current = existing?.encounter ?? 0;
       if (scene === 'mystery') {
-        const destination = TRAIL.findIndex((_, index) => index >= current && hasMysteryRoute(index));
-        if (destination < 0) throw new Error('No Mystery route ahead. Choose an earlier level to revisit one.');
-        return { scene, level: destination + 1, round: 1 };
+        const destination = levels.find((index) => index >= current && hasMysteryRoute(index));
+        if (destination === undefined) throw new Error('No Mystery route ahead. Choose an earlier level to revisit one.');
+        return { scene, encounter: destination, round: 1 };
       }
-      const stops = scene === 'merchant' ? Object.keys(MERCHANTS).map(Number) : CAMPS;
+      const stops = levels.filter((id) => scene === 'merchant' ? MERCHANTS[id] : CAMPS.includes(id));
       const visited = (scene === 'merchant' ? existing?.visitedShops : existing?.visitedCamps) ?? [];
       const destination = stops.find((stop) => stop >= current && !visited.includes(stop));
       if (destination === undefined) throw new Error(`No ${scene} ahead. Choose an earlier level to revisit one.`);
-      return { scene, level: destination + 1, round: 1 };
+      return { scene, encounter: destination, round: 1 };
     });
   });
 
@@ -2431,8 +2445,14 @@ document.addEventListener('click', async (event) => {
     });
   }
   if (action === 'save') {
+    const checkpoint = savedCheckpoint(state);
+    if (!validateSavedRun(checkpoint)) {
+      ui.error = 'The game cannot be saved at this point. Your previous save is still available.';
+      render();
+      return;
+    }
     try {
-      localStorage.setItem(saveKey, JSON.stringify(savedCheckpoint(state)));
+      localStorage.setItem(saveKey, JSON.stringify(checkpoint));
       ui.notice = 'Game saved. Open it with Continue saved game.';
       const menu = control.closest('.game-menu');
       if (menu) {
@@ -2600,7 +2620,7 @@ document.addEventListener('click', async (event) => {
     ui.savedRunOrigin = null;
     ui.savedRecruitSeat = null;
     godotAutosave = godotMode && ui.mode === 'solo';
-    ui.run = createRun(ui.mode === 'solo' ? ui.picks.slice(0, 1) : ui.picks, Date.now(), undefined, ui.mode === 'solo' ? ui.companions.slice(0, 1) : ui.companions);
+    ui.run = createRun(ui.mode === 'solo' ? ui.picks.slice(0, 1) : ui.picks, Date.now(), undefined, ui.mode === 'solo' ? ui.companions.slice(0, 1) : ui.companions, { shortCampaign: true });
     acceptState(ui.run, null);
   }
   if (action === 'route') return dispatch({ type: 'route', player: 0, routeId: id });

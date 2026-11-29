@@ -63,6 +63,30 @@ test('move damage shows where extra Flurry hits go after the first rival falls',
   assert.equal(act(battle, flurry).enemies[1].hp, battle.enemies[1].hp - 4);
 });
 
+test('Latch strips Block before damage in the level 3 Hard fight and reports the effect of Frail', () => {
+  const run = createRun(['raccoon'], 40);
+  Object.assign(run, { encounter: 2, path: ['steady', 'steady'] });
+  const battle = act(run, { type: 'route', routeId: 'perilous' });
+  // Construct a rival with Block and give Latch the signature card to isolate both steals.
+  battle.enemies[0].block = 6;
+  battle.players[0].hand = ['pilfer'];
+  battle.players[0].frail = 1;
+  const pilfer = { type: 'play', player: 0, cardIndex: 0, target: 0 };
+  const forecast = previewMoveDamage(battle, pilfer)[0];
+  const after = applyAction(battle, pilfer);
+  assert.equal(forecast.blocked, 1);
+  assert.equal(after.enemies[0].hp, battle.enemies[0].hp - forecast.hpLoss);
+  assert.equal(after.players[0].block, 2);
+  assert.equal(after.players[0].frail, 0);
+  assert.ok(after.log.some((line) => /Latch steals 5 Block .*keeping 2 due to Frail/.test(line)));
+
+  after.enemies[0].block = 2;
+  const pocketPilfer = act(after, { type: 'companionStrike', target: 0 });
+  assert.equal(pocketPilfer.enemies[0].block, 0);
+  assert.equal(pocketPilfer.players[0].block, 4);
+  assert.ok(pocketPilfer.log.some((line) => /Latch steals 2 Block/.test(line)));
+});
+
 test('both players can preview their moves in a simultaneous room until they end their turn', () => {
   const setup = createRun(['hudson', 'quinn'], 40, undefined, ['hare', 'fox'], { simultaneous: true });
   const battle = act(setup, { type: 'route', routeId: 'steady' });

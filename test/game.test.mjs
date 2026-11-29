@@ -622,3 +622,32 @@ test('an X-cost attack that reaches the surger counts once toward Floodgate reco
   assert.equal(second.enemies[surger].intent.type, 'spentSurge');
   assert.equal(second.enemies[surger].hp, first.enemies[surger].hp - Math.ceil(first.enemies[surger].maxHp * 0.35));
 });
+
+test('new campaigns play exactly 30 levels and keep all three bosses and resumable saves', async () => {
+  const { campaignActEncounters, campaignPosition } = await import('../data.mjs');
+  const { validateSavedRun } = await import('../storage.mjs');
+  const { campaignBestLevel, updateSoloProgress } = await import('../solo-progress.mjs');
+  let state = createRun(['raccoon'], 119, undefined, undefined, { shortCampaign: true });
+  const stages = ACTS.flatMap((_, index) => campaignActEncounters(index, true));
+  assert.equal(stages.length, 30);
+  const bosses = [];
+  for (const [index, encounter] of stages.entries()) {
+    assert.equal(state.encounter, encounter);
+    assert.equal(campaignPosition(encounter, true).level, index % 10 + 1);
+    assert.ok(validateSavedRun({ version: 1, state: JSON.parse(JSON.stringify(state)) }));
+    state = applyAction(state, { type: 'route', player: 0, routeId: 'steady' });
+    if (state.enemies.some((enemy) => enemy.boss)) bosses.push(index + 1);
+    // One-HP rivals isolate campaign progression from combat balance.
+    for (let target = 0; target < state.enemies.length; target += 1) {
+      Object.assign(state.enemies[target], { hp: 1, block: 0 });
+      state.players[0].hand = ['jab'];
+      state = applyAction(state, { type: 'play', player: 0, cardIndex: 0, target });
+    }
+    assert.equal(state.phase, 'reward');
+    assert.ok(validateSavedRun({ version: 1, state }));
+    state = applyAction(state, { type: 'draft', player: 0, perkId: 'shell' });
+  }
+  assert.deepEqual(bosses, [10, 20, 30]);
+  assert.equal(state.phase, 'victory');
+  assert.equal(campaignBestLevel(updateSoloProgress(null, state)), 30);
+});
