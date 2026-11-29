@@ -12,6 +12,7 @@ import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloPro
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
+import { watchGodotLoad } from './godot-loader.mjs';
 import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
 import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
@@ -42,7 +43,8 @@ function useBrowserCombatControls() {
 }
 compactCombat.addEventListener('change', () => render());
 let godotDelivery;
-let godotLoadTimer;
+let stopGodotLoadWatch;
+let godotLoadSlow = false;
 let godotLoadFailed = false;
 let godotAim = null;
 let godotTurn;
@@ -1464,6 +1466,18 @@ function godotRunModel(state, seat = godotSceneSeat(state)) {
   });
 }
 
+function clearGodotLoadWatch() {
+  stopGodotLoadWatch?.();
+  stopGodotLoadWatch = undefined;
+  godotLoadSlow = false;
+}
+
+function failGodotLoad() {
+  clearGodotLoadWatch();
+  godotLoadFailed = true;
+  render();
+}
+
 function updateGodotBattle(state, primary) {
   godotFrame.hidden = !primary;
   if (!primary) {
@@ -1475,11 +1489,14 @@ function updateGodotBattle(state, primary) {
     return;
   }
   if (!godotFrame.hasAttribute('src')) {
+    stopGodotLoadWatch = watchGodotLoad(godotFrame, {
+      onSlow() {
+        godotLoadSlow = true;
+        if (!useBrowserCombatControls()) render();
+      },
+      onFailure: failGodotLoad,
+    });
     godotFrame.src = '/godot-preview/';
-    godotLoadTimer = setTimeout(() => {
-      godotLoadFailed = true;
-      render();
-    }, 12000);
   }
   const seat = godotSceneSeat(state);
   const runKey = [state.runId, state.encounter, state.phase].join(':');
@@ -1573,7 +1590,7 @@ function godotUiAction(state, action, payload) {
 
 if (godotMode) window.crittercardsGodot = {
   attachView(callback) {
-    clearTimeout(godotLoadTimer);
+    clearGodotLoadWatch();
     godotLoadFailed = false;
     godotDelivery = callback;
     render();
@@ -1710,7 +1727,9 @@ function render() {
   game.toggleAttribute('data-godot-combat', Boolean(primaryGodot && godotBattle));
   game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && godotCampaign));
   const duelTools = botQueueStatus(ui.room) + (state?.duel ? duelStatus(state) : '');
-  const loading = primaryGodot && !godotDelivery ? '<p class="status-line" role="status">Loading Godot…</p>' : '';
+  const loading = primaryGodot && !godotDelivery
+    ? `<p class="status-line" role="status">${godotLoadSlow ? 'Godot is still loading…' : 'Loading Godot…'}</p>`
+    : '';
   const fallback = loading || (canUseGodot && !primaryGodot) ? `<div class="godot-fallback">${loading}${godotLoadFailed ? retryGodot : browserControls}</div>` : '';
   const stage = primaryGodot ? (duelTools || fallback ? `<div class="godot-shell-tools">${duelTools}${fallback}</div>` : '') :
     `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${duelTools}${fallback}${scene}</div>`;
@@ -2448,7 +2467,7 @@ document.addEventListener('click', async (event) => {
       godotLoadFailed = false;
       combatControlPreference = false;
       godotDelivery = undefined;
-      clearTimeout(godotLoadTimer);
+      clearGodotLoadWatch();
       godotFrame.removeAttribute('src');
     }
     render();
