@@ -1,4 +1,5 @@
 import { createDevPractice, decodeBattleCode, devCampaignLevels, devPracticeOpponents, jumpDevScene } from './dev-box.mjs';
+import { installMomentTools } from './moment-tools.mjs';
 import { createTutorial } from './tutorial.mjs';
 import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, CARD_UNLOCKS, BASE_CARDS, startingLibraryFor,
@@ -432,6 +433,18 @@ let presentedBattle;
 let lastCardPlay;
 let battleCardsView;
 let runToolsMarkup;
+const momentState = () => ui.room ? ui.room.state : ui.run;
+const momentTools = installMomentTools({
+  getState: momentState,
+  getContext: () => {
+    const state = momentState();
+    return {
+      client: godotMode && !godotFrame.hidden ? 'godot' : 'browser',
+      mode: ui.room ? 'room' : state?.players.length === 2 ? 'shared' : 'solo',
+      seat: state ? godotSceneSeat(state) : 0,
+    };
+  },
+});
 let soloProgress = updateSoloProgress(readStorage(localStorage, soloProgressKey, null));
 let recruitProgress = readStorage(localStorage, progressKey, { runs: {}, wins: 0, clears: 0, encounter: 0 });
 
@@ -1685,6 +1698,7 @@ if (godotMode) window.crittercardsGodot = {
 };
 
 function render() {
+  momentTools.sync();
   clearTimeout(practiceBotTimer);
   const practice = ui.run;
   if (practice?.practiceBot && practice.phase === 'duelFlip') {
@@ -1823,6 +1837,7 @@ function render() {
 }
 
 function acceptState(state, previous) {
+  if (!previous) momentTools.clear();
   if (state?.phase === 'shop' && (previous?.phase !== 'shop' || previous.encounter !== state.encounter)) godotShopSeat = 0;
   const acquisitions = potionAcquisitions(state, previous);
   if (acquisitions.length) {
@@ -1961,10 +1976,13 @@ async function runRemote(operation) {
 }
 
 function dispatch(action) {
+  const context = momentTools.captureContext();
   if (action.type === 'play') lastCardPlay = { state: ui.room ? ui.room.state : ui.run, index: action.cardIndex };
   if (ui.room) {
     const room = ui.room;
-    return runRemote(() => room.act(action));
+    return runRemote(() => room.act(action, (move) => {
+      if (ui.room === room) momentTools.record({ ...move, context });
+    }));
   }
   try {
     const previous = ui.run;
@@ -1976,6 +1994,7 @@ function dispatch(action) {
     ui.run = next;
     if (previous.daily && Array.isArray(previous.dailyActions)) ui.run.dailyActions.push(action);
     acceptState(ui.run, previous);
+    momentTools.record({ before: previous, action, after: next, context: { ...context, seat: action.player } });
   } catch (error) {
     ui.error = error.message;
   }

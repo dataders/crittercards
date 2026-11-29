@@ -12,6 +12,7 @@ import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, recoverRoom
 import { art, battleCardViews, escape, intentBadgeAmount, intentLabel, regularLevelProgress, routeRecruits, titleScreen } from './views.mjs';
 import { createTutorial } from './tutorial.mjs';
 import { createAudioController } from './audio.mjs';
+import { installMomentTools } from './moment-tools.mjs';
 
 const controls = document.querySelector('#controls');
 const combat = document.querySelector('#combat');
@@ -66,6 +67,14 @@ let renderedHealth;
 let inspectedPile;
 const state = () => room ? room.state : solo;
 const seat = () => room?.seat ?? 0;
+const momentTools = installMomentTools({
+  getState: state,
+  getContext: () => ({
+    client: combat.hidden ? 'browser' : 'godot',
+    mode: room ? 'room' : 'solo',
+    seat: seat(),
+  }),
+});
 const name = (id) => CRITTERS[id]?.name ?? '';
 const rivalName = ({ name, mutation }) => [MUTATIONS[mutation]?.name, name].filter(Boolean).join(' ');
 const options = (items) => items.map(([id, label]) => '<option value="' + escape(id) + '">' + escape(label) + '</option>').join('');
@@ -303,6 +312,7 @@ function renderLobby() {
 }
 
 function render() {
+  momentTools.sync();
   const next = state();
   music.syncSoundtrack(next);
   const code = room?.seat === 0 ? room.recoveryCode : '';
@@ -479,10 +489,18 @@ async function run(work) {
 
 function act(action) {
   return run(async () => {
-    if (room) await room.act(action);
-    else {
-      solo = applyAction(solo, { ...action, player: 0 });
+    const context = momentTools.captureContext();
+    if (room) {
+      const connection = room;
+      await connection.act(action, (move) => {
+        if (room === connection) momentTools.record({ ...move, context });
+      });
+    } else {
+      const before = solo;
+      const move = { ...action, player: 0 };
+      solo = applyAction(before, move);
       writeStorage(localStorage, soloKey, solo);
+      momentTools.record({ before, action: move, after: solo, context });
     }
   });
 }
@@ -537,11 +555,17 @@ window.crittercardsGodot = {
 
 function attach(connection) {
   stopWatching?.();
+  momentTools.clear();
   solo = null;
   reconnect = null;
   room = connection;
   writeStorage(sessionStorage, roomKey, { code: room.code, token: room.token });
+  let instanceId = connection.instanceId;
   stopWatching = room.watch(() => {
+    if (connection.instanceId !== instanceId) {
+      momentTools.clear();
+      instanceId = connection.instanceId;
+    }
     if (statusSource === 'connection') message();
     render();
   }, (error) => {
@@ -591,11 +615,13 @@ controls.addEventListener('click', (event) => {
   });
   if (action === 'deck' || action === 'start') return act({ type: action });
   if (action === 'solo') return run(() => {
+    momentTools.clear();
     const pick = character();
     solo = createRun([pick], Date.now(), undefined, [companion(pick)], { shortCampaign: true });
     writeStorage(localStorage, soloKey, solo);
   });
   if (action === 'resume-solo') return run(() => {
+    momentTools.clear();
     const saved = readStorage(localStorage, soloKey, null);
     solo = migrateCampaignRun(saved);
     if (solo !== saved && !writeStorage(localStorage, soloKey, solo)) throw new Error('Could not update the saved run.');

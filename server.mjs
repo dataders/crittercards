@@ -30,6 +30,8 @@ const staticFiles = new Set([
   '/assets/crittercards-soundtrack.zip', enchantedWoodsAlbum,
   '/godot-client.html', '/godot-client.css', '/godot-client.mjs', '/godot-models.mjs',
   '/tutorial.css', '/tutorial.mjs',
+  '/moment-tools.mjs', '/moment-tools.css', '/moments.mjs',
+  '/moment-replay.html', '/moment-replay.mjs', '/moment-replay.css',
   ...['godot', 'godot-third-party', 'card-framework', 'card-art'].map((name) => '/godot-preview/licenses/' + name + '.txt'),
   ...['html', 'js', 'wasm', 'pck', 'png', 'icon.png', 'apple-touch-icon.png',
     'audio.worklet.js', 'audio.position.worklet.js'].map((ext) => '/godot-preview/index.' + ext),
@@ -690,6 +692,11 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
   return createServer({ requestTimeout: 10000 }, async (request, response) => {
     try {
       const { pathname } = new URL(request.url, 'http://localhost');
+      if (pathname === '/api/build' && request.method === 'GET') {
+        const commit = process.env.RENDER_GIT_COMMIT;
+        sendJson(response, 200, { build: /^[a-f0-9]{40}$/i.test(commit ?? '') ? commit : null }, { 'Cache-Control': 'no-store' });
+        return;
+      }
       if (['/dev-box', '/dev-box/available', '/dev-box/login'].includes(pathname)) {
         const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host ?? '');
         const localAddress = ['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress);

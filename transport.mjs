@@ -63,17 +63,23 @@ function connect(data) {
     ...initial,
     clockOffset: initial.serverNow === undefined ? 0 : initial.serverNow - Date.now(),
     token,
-    async act(action) {
+    async act(action, onApplied) {
       const before = latest;
       const seat = before.seat;
       const setupAction = ['select', 'companion', 'deck'].includes(action.type);
       for (let attempt = 0; ; attempt += 1) {
-        const { revision, instanceId } = latest;
+        const { revision, instanceId, state } = latest;
         try {
           const snapshot = await request(`${path}/actions`, {
             method: 'POST', token, data: { action, revision, instanceId },
           });
           accept(snapshot, instanceId);
+          // Simultaneous moves may share a starting revision. Only attribute an
+          // action when its exact predecessor and current result are both known.
+          if (onApplied && state && !state.duel && latest.state && latest.instanceId === instanceId &&
+              snapshot.instanceId === instanceId && snapshot.revision === revision + 1 && latest.revision === snapshot.revision) {
+            onApplied({ before: state, action: { ...action, player: seat }, after: latest.state });
+          }
           return latest;
         } catch (error) {
           if (error.snapshot) accept(error.snapshot, instanceId);

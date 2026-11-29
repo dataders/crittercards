@@ -1,0 +1,32 @@
+#moment-dialog {
+  box-sizing: border-box;
+  width: min(30rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0;
+  color: #f5f0dc;
+  background: #142a21;
+  border: 1px solid #64755c;
+  border-radius: .75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#moment-dialog::backdrop { background: #07120cca; }
+.moment-form { display: grid; gap: .7rem; padding: clamp(1rem, 4vw, 1.5rem); }
+.moment-form h2, .moment-form p { margin: 0; }
+.moment-form label span { color: #c3ccbb; }
+.moment-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: .55rem;
+  border-radius: .45rem;
+  border: 1px solid #87957b;
+  font: inherit;
+  font-size: 1rem;
+  color: inherit;
+  background: #0c2018;
+  resize: vertical;
+}
+.moment-form textarea::placeholder { color: #a9b5a5; }
+.moment-form [role="status"]:empty { display: none; }
+.moment-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.moment-actions button { min-height: 2.75rem; }
