@@ -68,6 +68,26 @@ Room state lives in one server process and expires after six hours of inactivity
 
 Use **Save game** during a run and **Continue saved game** on the opening screen to resume on the same browser. One manual save is kept, and saving again replaces it. A saved room game resumes as shared-screen play, with both players controlled on that browser.
 
+## Headless Dev Box
+
+Run from the repository root. The CLI uses the same setup as the in-game Dev Box and prints JSON game state to stdout. It defaults to the 30-level campaign and seed 42. Pass settings as one quoted URL query string. Use `URLSearchParams` to encode names when generating commands from a script.
+
+```sh
+node scripts/dev-box.mjs --list
+node scripts/dev-box.mjs 'scene=route&level=4'
+node scripts/dev-box.mjs 'scene=boss&level=11&round=2&seed=42'
+node scripts/dev-box.mjs 'opponent=The%20Ash%20Regent&fighter=fox&hp=12&energy=3&block=4'
+node scripts/dev-box.mjs 'scene=combat&level=4&campaign=full'
+```
+
+`--list` shows opponents and special levels for the selected campaign. A boss jump lands on the first boss at or after the requested level. Practice also accepts `opponent=bot`. A fresh jump starts with the fighter's starter deck. To reproduce a battle with an existing run's deck and effects, save the Dev Box's copied battle code to a text file.
+
+```sh
+node scripts/dev-box.mjs --battle-code opening.txt --actions actions.json
+```
+
+Use `--actions` with either a jump or a battle code. The file contains a JSON array of engine actions, such as `[{"player":0,"type":"endTurn"}]` for a solo battle. For a practice duel, include actions for both seats. Illegal actions report their position in the file and exit with a nonzero status. Node scripts can import the setup functions from `dev-box.mjs` and drive `applyAction` from `game.mjs` directly.
+
 ## Tests
 
 Run `node --test` from the repository root. The tests drive game actions directly in Node.
