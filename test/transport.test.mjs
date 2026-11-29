@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resumeRoom } from '../transport.mjs';
+import { isTerminalRoomError, isUnavailableRoomError, resumeRoom } from '../transport.mjs';
 
 const state = {
   phase: 'reward', runId: 'run', encounter: 2, eliteReward: true, hardReward: true,
@@ -80,4 +80,32 @@ test('an unchanged conditional poll clears a temporary connection error', { time
   assert.deepEqual(validators, [undefined, undefined, tag, tag]);
   assert.deepEqual(errors, [503]);
   assert.deepEqual(recovered, snapshot);
+});
+
+test('expired room polling stops and leaves the original seat available for reconnect', { timeout: 2000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const snapshot = { code: 'ROOM', seat: 1, revision: 12, state };
+  const token = 'test-seat';
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, { headers }) => {
+    assert.equal(headers.Authorization, 'Bearer ' + token);
+    if (++requests === 1) return Response.json(snapshot);
+    return Response.json({ message: 'This room has expired.' }, { status: 410 });
+  });
+
+  const room = await resumeRoom(snapshot.code, token);
+  const disconnected = new Promise((resolve) => {
+    t.after(room.watch(() => assert.fail('Unexpected snapshot after expiry'), resolve));
+  });
+  t.mock.timers.tick(0);
+  const error = await disconnected;
+  assert.equal(error.message, 'This room has expired.');
+  assert.equal(isTerminalRoomError(error), true);
+  assert.equal(isUnavailableRoomError(error), true);
+  assert.equal(isUnavailableRoomError({ status: 404 }), true);
+  assert.equal(isUnavailableRoomError({ status: 403 }), false);
+  assert.deepEqual({ code: room.code, token: room.token }, { code: snapshot.code, token });
+
+  t.mock.timers.tick(1600);
+  assert.equal(requests, 2);
 });
