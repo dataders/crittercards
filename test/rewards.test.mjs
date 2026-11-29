@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyAction, CARDS, CRITTERS, createRun, grantsLevelUp, levelXp, LEVEL_UP_XP } from '../game.mjs';
+import { applyAction, CARDS, CRITTERS, createRun, getCardDescription, grantsLevelUp, levelXp, LEVEL_UP_XP } from '../game.mjs';
 
 import { ACTS, CAMPAIGN_DRAFT_CARDS, campaignActEncounters, deckLibrary, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition } from '../data.mjs';
 import { regularLevelProgress } from '../views.mjs';
@@ -334,4 +334,17 @@ test('the two main campaign routes have different lineups and the chosen roster 
   const alternate = route(run, 'perilous');
   assert.deepEqual(alternate.enemies.map(({ animal }) => animal), ['mole', 'weasel']);
   assert.ok(validateSavedRun(JSON.parse(JSON.stringify({ version: 1, state: alternate }))));
+});
+
+test('Block descriptions show the solo total and name the co-op recipient', () => {
+  const solo = route(createRun(['fox'], 42));
+  solo.players[0].hand = ['tombguard'];
+  assert.equal(getCardDescription(solo, 0, 'tombguard', { compact: true }), 'Gain 14 Block.');
+  assert.equal(play(solo, 0).players[0].block, 14);
+
+  const coop = route(createRun(['fox', 'hare'], 42));
+  coop.players[0].hand = ['tombguard'];
+  assert.equal(getCardDescription(coop, 0, 'tombguard', { compact: true }), 'Gain 8 Block. Give your ally 6 Block.');
+  assert.deepEqual(play(coop, 0).players.map(({ block }) => block), [8, 6]);
+  assert.match(getCardDescription(solo, 0, 'circle'), /repeat for each energy spent.*Gain 7 Block/);
 });
