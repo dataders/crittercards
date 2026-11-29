@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyAction, createRun, previewMoveDamage, previewRoundDamage } from '../game.mjs';
+import { advanceDuelFlip, applyAction, createDuel, createRun, getCardDescription, previewMoveDamage, previewRoundDamage } from '../game.mjs';
 import { draftDeckHint, potionAcquisitions } from '../views.mjs';
 
 const act = (state, action) => applyAction(state, { player: 0, ...action });
@@ -111,4 +111,70 @@ test('potion alerts include duplicate pickups but ignore existing, spent, and re
   ]);
   assert.deepEqual(potionAcquisitions(after, after), []);
   assert.deepEqual(potionAcquisitions(after, null), []);
+});
+
+test('the 7 × 5 attack with 4 Strength forecasts resistance, one Vulnerable hit, and Block', () => {
+  const battle = act(createRun(['alba'], 40), { type: 'route', routeId: 'steady' });
+  const [player] = battle.players;
+  const [rival] = battle.enemies;
+  // Reconstruct the reported play with Spirit Chorus+, five energy and four Strength.
+  Object.assign(player, { hand: ['cuttingChorus+'], energy: 5, strength: 4 });
+  Object.assign(rival, { animal: 'fox', hp: 80, maxHp: 80, block: 5, vulnerable: 1 });
+  const move = { type: 'play', player: 0, cardIndex: 0, target: 0 };
+  assert.match(getCardDescription(battle, 0, 'cuttingChorus+'), /Deal 11 damage per hit/);
+  // Each hit is floor(11 × 0.75) after resistance. The first hit is 12 with Vulnerable.
+  assert.deepEqual(previewMoveDamage(battle, move)[0], { blocked: 5, hpLoss: 39 });
+  const after = act(battle, move);
+  assert.equal(after.enemies[0].hp, 41);
+  assert.equal(after.enemies[0].vulnerable, 0);
+  assert.equal(after.log.filter((entry) => entry.includes('resisted ×0.75')).length, 5);
+  assert.ok(after.log.some((entry) => entry.includes('5 blocked (resisted ×0.75, Vulnerable ×1.5)')));
+  const nextRound = act(after, { type: 'endTurn' });
+  assert.equal(nextRound.players[0].strength, 4);
+});
+
+test('Pilfer cannot steal Block a rival only plans to gain', () => {
+  const battle = act(createRun(['raccoon'], 40), { type: 'route', routeId: 'steady' });
+  const [player] = battle.players;
+  const [rival] = battle.enemies;
+  Object.assign(player, { hand: ['pilfer'], frail: 1 });
+  Object.assign(rival, { animal: 'badger', block: 0, intent: { type: 'guard', amount: 12 } });
+  const move = { type: 'play', player: 0, cardIndex: 0, target: 0 };
+  assert.match(getCardDescription(battle, 0, 'pilfer'), /Steal up to 5 current Block before hitting/);
+  assert.deepEqual(previewMoveDamage(battle, move)[0], { blocked: 0, hpLoss: 10 });
+  const after = act(battle, move);
+  assert.equal(after.players[0].block, player.block);
+  assert.equal(after.players[0].frail, 1);
+  assert.equal(after.enemies[0].hp, rival.hp - 10);
+  assert.ok(after.log.some((entry) => entry.includes('no current Block to steal')));
+});
+
+test('a move forecast includes the recoil it will trigger when a second attack focuses the surger', () => {
+  const run = createRun(['fox'], 23);
+  run.encounter = 24;
+  const battle = act(run, { type: 'route', routeId: 'trial' });
+  const target = battle.enemies.findIndex(({ intent }) => intent.type === 'openingSurge');
+  battle.players[0].hand = ['jab', 'jab'];
+  const move = { type: 'play', player: 0, cardIndex: 0, target };
+  const first = act(battle, move);
+  const forecast = previewMoveDamage(first, move);
+  const second = act(first, move);
+  assert.ok(forecast[1 - target].hpLoss > 0);
+  assert.deepEqual(forecast.map(({ hpLoss }) => hpLoss),
+    second.enemies.map(({ hp }, index) => first.enemies[index].hp - hp));
+});
+
+test('duel forecasts use the real opponent and match the tracked damage', () => {
+  const setup = createDuel(['fox', 'hare'], 40, undefined, undefined, 100, { firstSeat: 0 });
+  const battle = advanceDuelFlip(setup, 5100);
+  battle.players[0].hand = ['strike'];
+  const attack = { type: 'play', player: 0, cardIndex: 0, target: 0 };
+  assert.deepEqual(previewMoveDamage(battle, attack), [{ blocked: 9, hpLoss: 0 }]);
+  const struck = applyAction(battle, attack);
+  assert.equal(struck.duelStats[1].blocked, 9);
+  const handoff = act(struck, { type: 'endTurn' });
+  handoff.players[1].hand = ['strike'];
+  const reply = { ...attack, player: 1 };
+  assert.deepEqual(previewMoveDamage(handoff, reply), [{ blocked: 0, hpLoss: 4 }]);
+  assert.equal(applyAction(handoff, reply).duelStats[1].damage, 4);
 });

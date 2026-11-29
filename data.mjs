@@ -387,7 +387,7 @@ export const FRAIL_BLOCK_LOSS = 3;
 
 export const COMBAT_TERMS = {
   block: { label: 'Block', text: 'Absorbs incoming damage before HP.' },
-  strength: { label: 'Strength', text: 'Adds damage to every attack this fight.' },
+  strength: { label: 'Strength', text: 'Each point adds 1 damage to every hit this fight, including each hit of an X-cost attack.' },
   vulnerable: { label: 'Vulnerable', text: 'The next hit deals 50% more damage and uses one stack.' },
   frail: { label: 'Frail', text: `The next time this unit gains Block, it gains ${FRAIL_BLOCK_LOSS} less Block and uses one stack.` },
   poison: { label: 'Poison', text: 'Lose 1 HP per Poison stack before acting, then lose one stack. Poison bypasses Block.' },
@@ -397,8 +397,8 @@ export const COMBAT_TERMS = {
 
 export function describeCard(card, attackBonus, { compact = false, solo = false } = {}) {
   const sentences = [];
-  if (card.stealBlock) sentences.push(`Steal up to ${card.stealBlock} Block.`);
-  if (card.damage) sentences.push(`Deal ${card.damage + attackBonus} damage${card.pierce ? ', ignoring Block' : ''}.`);
+  if (card.stealBlock) sentences.push(`Steal up to ${card.stealBlock} current Block before hitting.`);
+  if (card.damage) sentences.push(`Deal ${card.damage + attackBonus} damage${card.cost === 'X' ? ' per hit' : ''}${card.pierce ? ', ignoring Block' : ''}.`);
   if (card.poisonDamageCap) sentences.push(`+2 damage per Poison on the target, up to +${card.poisonDamageCap}.`);
   if (card.spendReserve) sentences.push(`Spend up to ${card.spendReserve} energy saved for next turn. Deal 5 extra damage per energy spent.`);
   if (card.markedBonus) sentences.push(`Deal ${card.markedBonus} extra damage to Marked rivals.`);
