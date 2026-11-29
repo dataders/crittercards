@@ -29,6 +29,7 @@ var _usable: Array[Control] = []
 
 
 func _ready() -> void:
+	resized.connect(_refresh_route_layout)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	theme = _make_theme()
 	add_child(_root)
@@ -318,13 +319,222 @@ func _mark_card(chosen: bool, card: BaseButton) -> void:
 		card.add_theme_stylebox_override("pressed", frame)
 
 
+func _render_routes(body: Container, options: Array, pending: bool) -> void:
+	var grid := GridContainer.new()
+	grid.name = "RouteChoices"
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 10)
+	body.add_child(grid)
+	grid.resized.connect(_fit_route_grid.bind(grid))
+
+	for option: Dictionary in options:
+		grid.add_child(_route_card(option, pending))
+	_fit_route_grid(grid)
+
+
+func _refresh_route_layout() -> void:
+	for grid: GridContainer in _scene.find_children("RouteChoices*", "GridContainer", true, false):
+		_fit_route_grid(grid)
+
+
+func _fit_route_grid(grid: GridContainer) -> void:
+	var narrow_portrait := grid.size.x < 710.0 and size.y > grid.size.x * 1.42
+	var next_columns := 2 if grid.size.x >= 510.0 and not narrow_portrait else 1
+	if grid.columns != next_columns:
+		grid.columns = next_columns
+	var shared_height := 165.0
+	var font_boost := 4 if narrow_portrait else 0
+	for card: Button in grid.get_children():
+		if card.get_meta("route_font_boost", 0) != font_boost:
+			card.set_meta("route_font_boost", font_boost)
+			for line: Label in card.find_children("*", "Label", true, false):
+				if line.has_meta("route_font_size"):
+					line.add_theme_font_size_override("font_size", int(line.get_meta("route_font_size")) + font_boost)
+		# Fight rows have intrinsic heights. Mystery wraps into its reserved text area.
+		if card.get_meta("mystery_route", false):
+			continue
+		var content: Control = card.get_child(0)
+		shared_height = maxf(shared_height, content.get_combined_minimum_size().y)
+	for card: Button in grid.get_children():
+		if not is_equal_approx(card.custom_minimum_size.y, shared_height):
+			card.custom_minimum_size.y = shared_height
+
+
+func _route_card(option: Dictionary, pending: bool) -> Button:
+	var route: Dictionary = option.route
+	var id := str(option.id)
+	var title := str(option.label)
+	var kind := str(route.get("kind", "Fight"))
+	var mystery := kind.to_lower() == "mystery" or id == "route:mystery"
+	var action := _button("", id)
+	action.set_meta("mystery_route", mystery)
+	action.disabled = pending or bool(option.get("disabled", false))
+	action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	action.custom_minimum_size = Vector2(242, 165)
+	action.pressed.connect(_submit.bind(id))
+
+	var accent := Color("#cbded3")
+	if mystery:
+		accent = Color("#d9c7ff")
+	elif kind.to_lower() in ["elite", "boss", "trial", "hard"]:
+		accent = GOLD
+	action.add_theme_stylebox_override("normal", _box(Color("#1a2b2c"), LINE, 10))
+	action.add_theme_stylebox_override("hover", _box(Color("#25413c"), MUTED, 10))
+	action.add_theme_stylebox_override("pressed", _box(Color("#324e43"), accent, 10))
+	action.add_theme_stylebox_override("disabled", _box(PANEL, LINE.darkened(0.25), 10))
+	var focus := _box(Color.TRANSPARENT, GOLD, 10)
+	focus.set_border_width_all(3)
+	action.add_theme_stylebox_override("focus", focus)
+
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 4)
+	var margin := _inset(content, 12, 8)
+	action.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# The entire card is one focusable, clickable route.
+	margin.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+
+	var header := HBoxContainer.new()
+	var name_label := _route_line(title, 22, PAPER)
+	name_label.name = "RouteName"
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(name_label)
+	if not mystery:
+		var kind_label := _label(kind, 14, accent)
+		kind_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		kind_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		header.add_child(kind_label)
+	content.add_child(header)
+
+	var details := PackedStringArray([title, kind])
+	var description := str(option.get("description", "")).strip_edges()
+	var summary := HBoxContainer.new()
+	var reward := str(route.get("reward", ""))
+	var reward_label := _route_line(reward, 15, MUTED)
+	reward_label.name = "RouteReward"
+	reward_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	summary.add_child(reward_label)
+	if not reward.is_empty():
+		details.append(reward)
+	if route.has("gold"):
+		var payout := "%d gold" % int(route.gold)
+		var payout_label := _label(payout, 15, GOLD)
+		payout_label.name = "RoutePayout"
+		payout_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		summary.add_child(payout_label)
+		details.append(payout)
+	content.add_child(summary)
+
+	if mystery:
+		var info := VBoxContainer.new()
+		var mystery_panel := PanelContainer.new()
+		mystery_panel.add_theme_stylebox_override("panel", _box(Color("#222933"), LINE, 7))
+		mystery_panel.add_child(info)
+		if description.is_empty():
+			description = "Rivals are revealed if you find a fight."
+		info.add_child(_label("Unknown rivals", 17, accent))
+		var mystery_copy := _label(description, 16, PAPER)
+		mystery_copy.custom_minimum_size.y = 62
+		mystery_copy.max_lines_visible = 3
+		info.add_child(mystery_copy)
+		content.add_child(mystery_panel)
+		details.append("Unknown rivals")
+		details.append(description)
+	elif not description.is_empty():
+		details.append(description)
+
+	for rival: Dictionary in route.get("rivals", []):
+		_add_route_rival(content, rival, details)
+	action.tooltip_text = "\n".join(details)
+	action.accessibility_name = ". ".join(details)
+	return action
+
+
+func _add_route_rival(content: VBoxContainer, rival: Dictionary, details: PackedStringArray) -> void:
+	var panel := PanelContainer.new()
+	panel.name = "Rival"
+	var style := _box(Color("#132123"), LINE.darkened(0.27), 6)
+	style.content_margin_top = 3
+	style.content_margin_bottom = 3
+	panel.add_theme_stylebox_override("panel", style)
+	content.add_child(panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 9)
+	panel.add_child(row)
+	var animal := str(rival.get("animal", ""))
+	var path := "res://assets/%s.webp" % animal
+	if not animal.is_empty() and ResourceLoader.exists(path):
+		var portrait := TextureRect.new()
+		portrait.name = "RivalPortrait"
+		portrait.texture = load(path)
+		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		portrait.custom_minimum_size = Vector2(42, 42)
+		portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(portrait)
+
+	var copy := VBoxContainer.new()
+	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	copy.add_theme_constant_override("separation", 0)
+	row.add_child(copy)
+	var rival_name := str(rival.get("name", ""))
+	var name_label := _route_line(rival_name, 16, PAPER)
+	name_label.name = "RivalName"
+	copy.add_child(name_label)
+	var stats := PackedStringArray(["%d HP" % int(rival.get("hp", 0))])
+	var element := str(rival.get("element", ""))
+	if not element.is_empty():
+		stats.append(element)
+	stats.append("%d Block" % int(rival.get("block", 0)))
+	var stat_line := " · ".join(stats)
+	var stat_label := _route_line(stat_line, 14, MUTED)
+	stat_label.name = "RivalStats"
+	copy.add_child(stat_label)
+	details.append("%s · %s" % [rival_name, stat_line])
+
+	var matchups: Array = rival.get("matchups", [])
+	if matchups.is_empty():
+		return
+	var affinity := GridContainer.new()
+	affinity.columns = 2
+	affinity.add_theme_constant_override("h_separation", 9)
+	affinity.add_theme_constant_override("v_separation", 0)
+	copy.add_child(affinity)
+	for matchup: Dictionary in matchups:
+		var label := str(matchup.get("label", ""))
+		var multiplier := float(matchup.get("multiplier", 1.0))
+		var ink := MUTED
+		if multiplier > 1.0:
+			ink = Color("#bae5b6")
+		elif multiplier < 1.0:
+			ink = Color("#f4c7a6")
+		var line := _route_line(label, 13, ink)
+		line.name = "Matchup%d" % affinity.get_child_count()
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		affinity.add_child(line)
+		details.append(str(matchup.get("detail", label)))
+
+
+func _route_line(value: String, font_size: int, color: Color) -> Label:
+	var line := _label(value, font_size, color)
+	line.set_meta("route_font_size", font_size)
+	line.autowrap_mode = TextServer.AUTOWRAP_OFF
+	line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return line
+
+
 func _render_group(body: Container, model: Dictionary, pending: bool) -> void:
+	var options: Array = model.get("options", [])
+	if not options.is_empty() and options.all(func(option: Dictionary) -> bool: return option.has("route")):
+		_render_routes(body, options, pending)
+		return
 	if not str(model.get("title", "")).is_empty():
 		body.add_child(_label(str(model.title), 20, GOLD))
 	if not str(model.get("description", "")).is_empty():
 		body.add_child(_label(str(model.description), 15, MUTED))
 	var flow := _flow(body)
-	for option: Dictionary in model.get("options", []):
+	for option: Dictionary in options:
 		var id := str(option.id)
 		var label := str(option.label)
 		var detail := str(option.get("description", ""))
