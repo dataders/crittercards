@@ -61,6 +61,14 @@ const shareApps = document.querySelector('#share-apps');
 const shareStatus = document.querySelector('#share-status');
 const devTools = document.querySelector('#dev-tools');
 const devStatus = document.querySelector('#dev-tools-status');
+const shopTalk = document.querySelector('#shop-talk');
+const shopTalkReply = document.querySelector('#shop-talk-reply');
+const shopTopics = {
+  charlotte: 'I follow the trail with my cart and a lantern. I like hearing which parts of the woods people made it through.',
+  cards: 'Check your Energy first. A cheap attack is useful when your hand is full of costly cards. If you keep taking hits, buy a good Block card.',
+  rest: 'Look for a campfire on the trail map. You can heal there, upgrade a card, or pay to remove one from your deck.',
+  mutations: 'Look for a rival with a mutation, then recruit it after you win. The Mutation Index tells you where to find each familiar.',
+};
 let shareData;
 const invite = new URL(location.href).searchParams.get('room')?.toUpperCase() ?? '';
 const collectionKey = 'crittercards.collection.v1';
@@ -869,7 +877,10 @@ function merchantShop(state) {
   return `<section class="battle-head"><div><p class="eyebrow">${trailLocation(state.encounter)} · Merchant</p><h1>${escape(merchant.name)}</h1></div>${purse(state)}</section>
     <section class="lobby-panel shop-panel" aria-label="Cards for sale">
       <div class="shopkeeper">
-        <img src="/assets/charlotte.webp" alt="Charlotte, the shopkeeper, with long black hair" width="384" height="384">
+        <button type="button" class="shopkeeper-portrait" data-do="shop-talk" aria-haspopup="dialog">
+          <img src="/assets/charlotte.webp" alt="" width="384" height="384">
+          <span>Talk to Charlotte</span>
+        </button>
         <div><h2>${escape(merchant.keeper)} <small>Shopkeeper</small></h2><p>“Welcome, travelers. Take a look before you head back into the woods.”</p></div>
       </div>
       <p class="muted">Spend from the shared wallet. Each purchase adds one card to its buyer’s deck for this run.</p>
@@ -1609,6 +1620,7 @@ function render() {
   const focusInCollection = previous?.closest('.creature-library');
   const focus = previous?.dataset.do ? ['do', 'seat', 'id', 'index'].map((key) => previous.dataset[key]) : null;
   const state = ui.room ? ui.room.state : ui.run;
+  if (shopTalk.open && state?.phase !== 'shop') shopTalk.close();
   const godotBattle = godotMode && state?.phase === 'combat';
   const primaryGodot = godotBattle && !useBrowserCombatControls() && !godotLoadFailed;
   if (primaryGodot) {
@@ -2318,6 +2330,16 @@ document.addEventListener('click', async (event) => {
   if (state && game.contains(control)) startMusic(state);
   if (action === 'share-game') { openShare(); return; }
   if (action === 'invite' && ui.room) { openShare(ui.room.code, ui.room.duel); return; }
+  if (action === 'shop-talk' && state?.phase === 'shop') {
+    shopTalkReply.textContent = 'Good to see you. What’s on your mind?';
+    shopTalk.showModal();
+    shopTalk.querySelector('[data-do="shop-topic"]').focus();
+    return;
+  }
+  if (action === 'shop-topic' && shopTalk.open && state?.phase === 'shop' && Object.hasOwn(shopTopics, id)) {
+    shopTalkReply.textContent = shopTopics[id];
+    return;
+  }
   if (action === 'rules') { tutorial.open(); return; }
   if (action === 'combat-lesson') {
     document.querySelector('#rules[open]')?.close();
