@@ -45,6 +45,7 @@ test('duel combat alternates turns and keeps support effects on the caster', () 
   assert.ok(state.players[0].hp < state.players[0].maxHp);
   assert.equal(state.players[0].block, 0);
   assert.equal(state.players[1].hp, state.players[1].maxHp);
+  assert.ok(state.log.some((line) => /takes \d+ damage · 1 blocked/.test(line)));
 
   state.players[0].hp = 1;
   state = applyAction(state, { type: 'companionStrike', player: 1, target: 0 });

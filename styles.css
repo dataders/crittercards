@@ -741,6 +741,33 @@ body:not([data-battle-area])::before {
   padding: .25rem;
 }
 .godot-aim-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.godot-battle-log {
+  position: relative;
+  margin: .15rem .25rem;
+  padding: .3rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--panel);
+  font-size: .85rem;
+}
+.godot-battle-log summary { cursor: pointer; }
+.godot-battle-log summary span { margin-inline-start: .55rem; }
+.godot-battle-log ol {
+  position: absolute;
+  z-index: 14;
+  inset: 100% 0 auto;
+  max-block-size: min(15rem, 40vh);
+  margin: .15rem 0 0;
+  padding: .65rem .8rem .65rem 2.1rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--panel);
+}
+.godot-battle-log li + li { margin-block-start: .25rem; }
+.end-panel .godot-battle-log ol { position: static; text-align: start; }
+.mutation-missing-filter { display: flex; align-items: center; gap: .5rem; }
+.mutation-location { margin: .35rem 0; font-size: .85rem; color: var(--muted); }
 .godot-rival-health {
   display: flex;
   flex-wrap: wrap;

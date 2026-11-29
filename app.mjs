@@ -41,6 +41,7 @@ const mutationIndexSummary = mutationIndex.querySelector('#mutation-index-summar
 const equipRarest = mutationIndex.querySelector('#equip-rarest');
 const equipRarestStatus = mutationIndex.querySelector('#equip-rarest-status');
 const mutationIndexAnimals = mutationIndex.querySelector('#mutation-index-animals');
+const mutationMissingOnly = mutationIndex.querySelector('#mutation-missing-only');
 const shareDialog = document.querySelector('#share-dialog');
 const battleDeck = document.querySelector('#battle-deck');
 const battleDeckTitle = battleDeck.querySelector('#battle-deck-title');
@@ -617,6 +618,19 @@ function recruitName(key) {
   return id ? [MUTATIONS[mutation]?.name, CRITTERS[id].name].filter(Boolean).join(' ') : '';
 }
 
+function mutationLocations(id) {
+  const locations = [];
+  for (const [encounter, routes] of TRAIL.entries()) {
+    const route = routes.find(({ id: routeId, enemies }) =>
+      routeId !== 'mystery-ambush' && enemies.some((enemy) => enemy.animal === id));
+    if (!route) continue;
+    const routeName = route.name.replace(/^(?:Level \d+|Final boss) · /, '');
+    locations.push(`${trailLocation(encounter)} · ${routeName}`);
+    if (locations.length === 2) break;
+  }
+  return locations;
+}
+
 function renderMutationIndex() {
   refreshMutationCollection();
   unlockMutationReward();
@@ -628,6 +642,9 @@ function renderMutationIndex() {
   mutationIndexAnimals.innerHTML = animals.map((id) => {
     const { name, animal } = CRITTERS[id];
     const owned = kinds.filter((kind) => variants.has(recruitKey(id, kind)));
+    const missing = owned.length < kinds.length;
+    if (mutationMissingOnly.checked && !missing) return '';
+    const locations = missing ? mutationLocations(id) : [];
     const skin = equippedSkin(id);
     return `<article class="mutation-entry">
       ${art(id, 'mutation-portrait', name, skin)}
@@ -637,13 +654,16 @@ function renderMutationIndex() {
           const { name: label, odds } = MUTATIONS[kind];
           return `<span class="mutation-chip" data-mutation="${kind}" data-collected="${unlocked}" title="1 in ${odds} per rival" aria-label="${label}, ${unlocked ? 'collected' : 'missing'}, 1 in ${odds} per rival">${label}${unlocked ? ' ✓' : ''}</span>`;
         }).join('')}</div>
+        ${locations.length ? `<p class="mutation-location">Look for them at ${locations.map(escape).join(' or ')}.</p>` : ''}
         ${owned.length ? `<label class="mutation-skin-label">Skin <select data-skin-animal="${id}" aria-label="Skin for ${escape(name)}">
           <option value="standard">Standard</option>${owned.map((kind) => `<option value="${kind}" ${skin === kind ? 'selected' : ''}>${MUTATIONS[kind].name}</option>`).join('')}
         </select></label>` : ''}
       </div>
     </article>`;
-  }).join('');
+  }).join('') || '<p>Every mutation is collected.</p>';
 }
+
+mutationMissingOnly.addEventListener('change', renderMutationIndex);
 
 equipRarest.addEventListener('click', () => {
   refreshMutationCollection();
@@ -788,7 +808,7 @@ function rewards(state) {
 function duelFlipScreen(state, animate) {
   const first = state.firstSeat;
   const face = first === 0 ? 'Heads' : 'Tails';
-  const fighter = (index) => `${CRITTERS[state.players[index].critterId].name} (${ui.room.bot && index === 1 ? 'Bot' : playerName(index)})`;
+  const fighter = (index) => `${CRITTERS[state.players[index].critterId].name} (${(ui.room?.bot || state.practiceBot) && index === 1 ? 'Bot' : playerName(index)})`;
   return `<section class="end-panel duel-flip" aria-labelledby="duel-flip-title">
     <p class="eyebrow">1v1 duel</p>
     <h1 id="duel-flip-title" tabindex="-1">Coin flip</h1>
@@ -802,10 +822,19 @@ function duelFlipScreen(state, animate) {
 function conclusion(state) {
   if (state.duel) {
     const won = state.winner === (ui.room?.seat ?? 0);
+    const choice = ui.room?.rematch?.[ui.room.seat];
+    const rematch = ui.room || state.practiceBot ? `
+      <div class="turn-actions">
+        ${button('Rematch', 'duel-rematch', { style: 'primary', disabled: ui.pending || choice === 'keep' })}
+        ${ui.room ? button('Rematch with a different fighter', 'duel-change-fighter', { disabled: ui.pending || choice === 'change' }) : ''}
+      </div>
+      ${choice ? '<p role="status">Waiting for your opponent to choose a rematch.</p>' : ''}` : '';
     return `<section class="end-panel"><p class="eyebrow">1v1 duel</p>
       <h1>${won ? 'You won the duel!' : 'You lost the duel'}</h1>
       <p>${escape(CRITTERS[state.players[state.winner].critterId].name)} wins in round ${state.round}.</p>
-      ${button('Back to title', 'home', { style: 'primary' })}
+      ${godotMode ? godotBattleLog(state) : ''}
+      ${rematch}
+      ${button('Back to title', 'home', { style: 'secondary' })}
     </section>`;
   }
   const won = state.phase === 'victory';
@@ -968,6 +997,14 @@ function updateGodotBattle(state, primary) {
   }));
 }
 
+function godotBattleLog(state) {
+  const recent = state.log.slice(0, 8);
+  return recent.length ? `<details class="godot-battle-log" data-view-state="godot-battle-log">
+    <summary><strong>Battle log</strong> <span>${escape(recent[0])}</span></summary>
+    <ol>${recent.map((line) => `<li>${escape(line)}</li>`).join('')}</ol>
+  </details>` : '';
+}
+
 function godotBattleTools(state) {
   const seat = combatSeat(state, ui.room);
   const player = state.players[seat];
@@ -994,7 +1031,7 @@ function godotBattleTools(state) {
       `${escape(playerName(seat))} · ${escape(CRITTERS[player.critterId].name)} · ${player.hp}/${player.maxHp} HP${canTakeTurn(state, seat) ? '' : ' · Waiting'}`}</span>
       ${partner && !state.duel ? `<span>${escape(playerName(1 - seat))} · ${escape(CRITTERS[partner.critterId].name)} · ${partner.hp}/${partner.maxHp} HP${partner.hp <= 0 ? ' · Knocked out' : state.endedTurns?.[1 - seat] ? ' · Turn ended' : ''}</span>` : ''}
       ${godotAim !== null ? `<div class="godot-aim-tools" aria-label="Choose a rival">${aimChoices}${button('Cancel aim', 'cancel-godot-aim')}</div>` : ''}` : ''}
-  </div>${!godotControls && !godotLoadFailed ? rivals : ''}`;
+  </div>${!godotControls && !godotLoadFailed ? rivals + godotBattleLog(state) : ''}`;
 }
 
 if (godotMode) window.crittercardsGodot = {
@@ -1056,7 +1093,14 @@ if (godotMode) window.crittercardsGodot = {
 function render() {
   clearTimeout(practiceBotTimer);
   const practice = ui.run;
-  if (practice?.practiceBot && canTakeTurn(practice, 1) && !devTools.open) {
+  if (practice?.practiceBot && practice.phase === 'duelFlip') {
+    practiceBotTimer = setTimeout(() => {
+      if (ui.run !== practice) return;
+      ui.run = advanceDuelFlip(practice, Date.now());
+      acceptState(ui.run, practice);
+      render();
+    }, Math.max(0, practice.startsAt - Date.now()));
+  } else if (practice?.practiceBot && canTakeTurn(practice, 1) && !devTools.open) {
     practiceBotTimer = setTimeout(() => {
       if (ui.run === practice && !devTools.open) dispatch(botAction(practice, 1));
     }, 650);
@@ -1849,6 +1893,16 @@ document.addEventListener('click', async (event) => {
     ui.companions[seat] = id;
   }
   if (action === 'ready' && ui.room) return dispatch({ type: 'deck' });
+  if ((action === 'duel-rematch' || action === 'duel-change-fighter') && state?.phase === 'duelResult') {
+    if (ui.room) return dispatch({ type: 'rematch', choice: action === 'duel-rematch' ? 'keep' : 'change' });
+    if (state.practiceBot && action === 'duel-rematch') {
+      ui.run = createDuel(state.players.map(({ critterId }) => critterId), Date.now());
+      ui.run.practiceBot = true;
+      acceptState(ui.run, state);
+      render();
+      return;
+    }
+  }
   if (action === 'add-bot' && waitingForPublicMatch(ui.room)) return dispatch({ type: 'addBot' });
   if (action === 'start') {
     startMusic(state);

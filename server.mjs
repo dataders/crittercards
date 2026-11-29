@@ -166,6 +166,7 @@ function snapshot(room, seat) {
     deck: room.decks[seat],
     dealtDeck: room.dealtDecks[seat],
     ready: room.decks.map(Boolean),
+    ...(room.state?.phase === 'duelResult' ? { rematch: room.rematch ?? [null, null] } : {}),
     ...(seat === 0 && !room.duel && process.env.ROOM_RECOVERY_SECRET ? { recoveryCode: signedRecoveryCode(room) } : {}),
   };
 }
@@ -210,12 +211,38 @@ function validateCritter(critterId) {
   }
 }
 
+function startDuel(room) {
+  room.state = createDuel([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions);
+  room.state.runId = randomBytes(16).toString('hex');
+  delete room.rematch;
+}
+
 function takeAction(room, seat, action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) {
     throw new RequestError(400, 'Choose an action.');
   }
 
   if (room.state) {
+    if (action.type === 'rematch') {
+      if (room.state.phase !== 'duelResult' || !['keep', 'change'].includes(action.choice)) {
+        throw new RequestError(400, 'Choose a rematch option after the duel.');
+      }
+      room.rematch ??= [null, room.bot ? 'keep' : null];
+      room.rematch[seat] = action.choice;
+      if (!room.rematch.every(Boolean)) return;
+      if (room.rematch.every((choice) => choice === 'keep')) {
+        startDuel(room);
+      } else {
+        for (const [index, choice] of room.rematch.entries()) {
+          if (choice === 'change') {
+            for (const field of ['picks', 'companions', 'dealtDecks', 'decks']) room[field][index] = null;
+          }
+        }
+        room.state = null;
+        delete room.rematch;
+      }
+      return;
+    }
     try {
       room.state = applyAction(room.state, { ...action, player: seat });
     } catch (error) {
@@ -269,12 +296,10 @@ function takeAction(room, seat, action) {
   }
   if (!room.decks.every(Boolean)) throw new RequestError(409, 'Both players need to confirm their decks.');
   if (room.picks.some((pick, index) => COUSINS[pick] && !room.companions[index])) throw new RequestError(409, 'Each cousin needs an animal companion.');
-  const seed = randomBytes(4).readUInt32LE();
   if (room.duel) {
-    room.state = createDuel([...room.picks], seed, room.decks, room.companions);
-    room.state.runId = randomBytes(16).toString('hex');
+    startDuel(room);
   } else {
-    room.state = createRun([...room.picks], seed, room.decks, room.companions, { simultaneous: true });
+    room.state = createRun([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, { simultaneous: true });
   }
 }
 
