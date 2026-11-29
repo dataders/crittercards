@@ -20,7 +20,7 @@ const SWORD_POINTS := [Vector2(10, 0), Vector2(10, 3), Vector2(5, 8), Vector2(6,
 
 var bridge: JavaScriptObject
 var callback: JavaScriptObject
-var rivals := VBoxContainer.new()
+var rivals := GridContainer.new()
 var potion_row := HBoxContainer.new()
 var player_vitals: HBoxContainer
 var last_rivals: Array = []
@@ -31,9 +31,8 @@ var reduced_motion := false
 var portraits := {}
 var skin_materials := {}
 var compact_layout := false
-var touch_hand := ScrollContainer.new()
-var touch_cards := GridContainer.new()
-var touch_turn := ""
+var touch_cards := Control.new()
+var touch_entries: Array = []
 
 
 func _ready() -> void:
@@ -63,19 +62,14 @@ func _ready() -> void:
 		area.tooltip_text = "Inspect " + pile + " pile"
 		area.accessibility_name = area.tooltip_text
 		area.z_index = 25
-	rivals.add_theme_constant_override("separation", 5)
+	rivals.add_theme_constant_override("v_separation", 5)
+	rivals.add_theme_constant_override("h_separation", 14)
 	potion_row.add_theme_constant_override("separation", 5)
 	potion_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(rivals)
 	add_child(potion_row)
-	touch_hand.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	touch_hand.follow_focus = true
-	touch_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	touch_cards.add_theme_constant_override("h_separation", 8)
-	touch_cards.add_theme_constant_override("v_separation", 8)
-	touch_hand.add_child(touch_cards)
-	add_child(touch_hand)
-	touch_hand.hide()
+	add_child(touch_cards)
+	touch_cards.hide()
 	player_vitals = _vitals(true)
 	add_child(player_vitals)
 	resized.connect(_layout)
@@ -90,6 +84,7 @@ func _layout() -> void:
 	if compact_layout:
 		_layout_touch()
 		return
+	rivals.columns = 1
 	var center := size.x / 2.0
 	var floor_y := size.y
 	var arena_y := clampf((floor_y - 620.0) * 0.25 + 86.0, 86.0, 210.0)
@@ -108,8 +103,8 @@ func _layout_touch() -> void:
 	var center := size.x / 2.0
 	var width := size.x - 32.0
 	var footer_y := size.y - 96.0
-	var two_rows := size.y >= 700.0
-	var hand_height := clampf(size.y * 0.30, 220.0, 350.0) if two_rows else 132.0
+	var potion_space := 58.0 if not last_potions.is_empty() else 0.0
+	var hand_height := minf(clampf(size.y * 0.32, 192.0, 350.0), footer_y - 350.0 - potion_space)
 	var hand_top := footer_y - hand_height - 8.0
 	_place(labels.title, Vector2(center, 4), Vector2(width, 43))
 	_place(hudson, Vector2(center - 170, 51), Vector2(62, 75))
@@ -117,9 +112,10 @@ func _layout_touch() -> void:
 	_place(player_vitals, Vector2(center + 14, 82), Vector2(215, 25))
 	_place(labels.status, Vector2(center, 107), Vector2(width, 34))
 	_place(rivals, Vector2(center, 143), Vector2(width, 170))
+	rivals.columns = 2 if size.x >= 900.0 and size.x > size.y else 1
 	_place(potion_row, Vector2(center, hand_top - 58), Vector2(width, 54))
-	_place(touch_hand, Vector2(center, hand_top), Vector2(width, hand_height))
-	touch_cards.columns = 3 if two_rows else 5
+	_place(touch_cards, Vector2(center, hand_top), Vector2(width, hand_height))
+	_fit_touch_cards()
 	var lane := width / 4.0
 	for index in range(4):
 		var key: String = ["draw_pile", "discard_pile", "companion", "turn"][index]
@@ -129,7 +125,7 @@ func _set_compact_layout(enabled: bool) -> void:
 	if compact_layout == enabled:
 		return
 	compact_layout = enabled
-	touch_hand.visible = enabled
+	touch_cards.visible = enabled
 	for zone in [hand, draw_pile, discard]:
 		zone.visible = not enabled
 		if enabled:
@@ -148,12 +144,12 @@ func _set_compact_layout(enabled: bool) -> void:
 	_layout()
 
 func _render_touch_hand(entries: Array) -> void:
+	touch_entries = entries
 	while touch_cards.get_child_count() < entries.size():
 		var card := Button.new()
-		card.custom_minimum_size.y = 100
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		card.add_theme_font_size_override("font_size", 20)
+		card.autowrap_mode = TextServer.AUTOWRAP_OFF
+		card.clip_text = true
+		card.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		var normal := StyleBoxFlat.new()
 		normal.bg_color = Color("#192d22")
 		normal.border_color = Color("#819783")
@@ -180,9 +176,31 @@ func _render_touch_hand(entries: Array) -> void:
 		if not card.visible:
 			continue
 		var info: Dictionary = entries[index]
-		card.text = "%s Energy · %s\n%s" % [info.cost, info.name, info.text]
+		card.tooltip_text = "%s Energy · %s\n%s" % [info.cost, info.name, info.text]
 		card.disabled = not info.enabled
 		card.modulate = Color("#ffdf85") if info.get("selected", false) else Color.WHITE
+
+func _fit_touch_cards() -> void:
+	var count := touch_entries.size()
+	if count == 0:
+		return
+	var width := touch_cards.size.x
+	var height := touch_cards.size.y
+	var columns := mini(count, maxi(3, floori(width / 145.0)))
+	if columns == 3 and count > 6:
+		columns = 4
+	var rows := ceili(float(count) / columns)
+	var tile_width := (width - (columns - 1) * 8.0) / columns
+	var tile_height := (height - (rows - 1) * 8.0) / rows
+	var description_fits := tile_height >= 125.0 and tile_width >= 140.0
+	for index in count:
+		var card: Button = touch_cards.get_child(index)
+		var info: Dictionary = touch_entries[index]
+		var caption := "%s Energy\n%s" % [info.cost, info.name]
+		card.text = caption + "\n" + info.text if description_fits and info.text.length() <= 24 else caption
+		card.add_theme_font_size_override("font_size", 20 if tile_height >= 78.0 else 17)
+		card.position = Vector2((index % columns) * (tile_width + 8.0), floorf(float(index) / columns) * (tile_height + 8.0))
+		card.size = Vector2(tile_width, tile_height)
 
 
 func _receive(args: Array) -> void:
@@ -222,11 +240,8 @@ func _receive(args: Array) -> void:
 		potion.disabled = not model.enabled
 
 	if compact_layout:
-		var turn := "%s:%s" % [model.player.name, int(model.round)]
-		if turn != touch_turn:
-			touch_turn = turn
-			touch_hand.scroll_vertical = 0
 		_render_touch_hand(model.hand)
+		_layout_touch()
 		buttons.draw_pile.text = "Draw %s" % int(model.draw)
 		buttons.discard_pile.text = "Discard %s" % model.discard.size()
 	else:
@@ -280,6 +295,7 @@ func _render_rivals(entries: Array) -> void:
 		target.pressed.connect(_input_action.bind("target", index))
 		target.set_drag_forwarding(Callable(), _can_drag_to.bind(index), _drag_to.bind(index))
 		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var portrait := TextureRect.new()
 		portrait.texture = _portrait(rival.animal, rival.skin)
 		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

@@ -94,7 +94,7 @@ test('duel combat alternates turns and keeps support effects on the caster', () 
   assert.throws(() => applyAction(state, { type: 'endTurn', player: 1 }), /your turn/);
 });
 
-test('the second fighter gets 10 Block before any move in every duel round', () => {
+test('the second fighter gets 10 Block before the opening turn only', () => {
   for (const seed of [2, 3]) {
     let state = readyDuel(createDuel(['fox', 'hare'], seed));
     const first = state.activePlayer;
@@ -114,6 +114,6 @@ test('the second fighter gets 10 Block before any move in every duel round', () 
     state = applyAction(state, { type: 'endTurn', player: second });
     assert.equal(state.round, 2);
     assert.equal(state.activePlayer, first);
-    assert.equal(state.players[second].block, 10);
+    assert.equal(state.players[second].block, 0);
   }
 });
