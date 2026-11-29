@@ -262,7 +262,7 @@ export function jumpDevBattle(previous, level, round, { scene = 'combat', enemy 
   const stages = campaignActEncounters(trailPosition(encounter).actIndex, state.shortCampaign);
   if (!stages.includes(encounter)) throw new Error('Choose a level on the current campaign trail.');
   state.path = Array.from({ length: encounter }, (_, index) =>
-    campaignActEncounters(trailPosition(index).actIndex, state.shortCampaign).includes(index) ? state.path[index] ?? 'steady' : null);
+    state.path[index] ?? (campaignActEncounters(trailPosition(index).actIndex, state.shortCampaign).includes(index) ? 'steady' : null));
   delete state.mysteryReward;
   delete state.practiceEnemy;
   delete state.duel;
@@ -1039,9 +1039,24 @@ function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang',
 
 function advanceCampaignLevel(state) {
   const stages = campaignActEncounters(trailPosition(state.encounter).actIndex, state.shortCampaign);
-  const next = stages[stages.indexOf(state.encounter) + 1] ?? state.encounter + 1;
+  const next = stages.find((encounter) => encounter > state.encounter) ?? state.encounter + 1;
   while (state.path.length < next) state.path.push(null);
   state.encounter = next;
+}
+
+function moveToCampaignTrail(state) {
+  if (state.shortCampaign && state.phase === 'route' &&
+      !campaignActEncounters(trailPosition(state.encounter).actIndex, true).includes(state.encounter)) {
+    advanceCampaignLevel(state);
+  }
+}
+
+export function migrateCampaignRun(state) {
+  if (!state || state.shortCampaign || state.daily || state.duel || ['victory', 'defeat'].includes(state.phase)) return state;
+  const next = structuredClone(state);
+  next.shortCampaign = true;
+  moveToCampaignTrail(next);
+  return next;
 }
 
 function revealMystery(state) {
@@ -1161,7 +1176,10 @@ function useCamp(state, action) {
     removeRunCard(state, action.player, action.cardIndex);
   } else throw new Error('Choose to heal, upgrade, or remove a card.');
   state.campChoices[action.player] = action.choice;
-  if (state.campChoices.every(Boolean)) state.phase = 'route';
+  if (state.campChoices.every(Boolean)) {
+    state.phase = 'route';
+    moveToCampaignTrail(state);
+  }
 }
 
 function buyCard(state, { player, cardId }) {
@@ -1295,6 +1313,7 @@ export function applyAction(state, action) {
     else {
       if (state.phase !== 'shop' || action.player !== 0) throw new Error('Player 1 leads the pack back to the trail.');
       next.phase = 'route';
+      moveToCampaignTrail(next);
     }
     return next;
   }

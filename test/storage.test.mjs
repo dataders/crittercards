@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { advanceDuelFlip, applyAction, createDuel, createRun, MERCHANTS, TRAIL } from '../game.mjs';
+import { advanceDuelFlip, applyAction, createDuel, createRun, migrateCampaignRun, MERCHANTS, TRAIL } from '../game.mjs';
 import { DAILY_LEVELS, SKIP_FIGHT_ROUTE } from '../data.mjs';
 import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, restoreSaveBackup, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
 
@@ -175,4 +175,46 @@ test('a simultaneous room save retains which player ended their turn', () => {
   assert.equal(apply(checkpoint.state, { type: 'endTurn' }).round, 2);
   checkpoint.state.endedTurns = [true, true];
   assert.equal(validateSavedRun(checkpoint), false);
+});
+
+test('campaign migration preserves progress and finishes encounters already underway', () => {
+  // Level 12 is a merchant stop on the original trail and is omitted on the shorter one.
+  const legacy = { ...createRun(['raccoon'], 19), encounter: 11, path: Array(11).fill('steady'), gold: 90 };
+  legacy.players[0].deck[0] = 'strike+';
+  legacy.players[0].potions = ['guardBrew'];
+  legacy.recruited = [['badger']];
+  legacy.recruitedMutations = [['badger:gold']];
+  const migrated = migrateCampaignRun(legacy);
+  assert.equal(migrated.encounter, 19);
+  assert.equal(migrated.gold, legacy.gold);
+  assert.deepEqual(migrated.players, legacy.players);
+  assert.deepEqual(migrated.recruited, legacy.recruited);
+  assert.deepEqual(migrated.recruitedMutations, legacy.recruitedMutations);
+  assert.deepEqual(migrated.path.slice(0, 11), legacy.path);
+  assert.ok(migrated.path.slice(11).every((value) => value === null));
+  assert.ok(validateSavedRun(saved(migrated)));
+  assert.equal(migrateCampaignRun(migrated), migrated);
+  assert.equal(legacy.encounter, 11);
+  assert.equal(migrateCampaignRun({ ...legacy, daily: '2026-11-28' }).shortCampaign, undefined);
+
+  const shop = migrateCampaignRun(apply(legacy, { type: 'route', routeId: 'merchant' }));
+  assert.ok(validateSavedRun(saved(shop)));
+  assert.equal(shop.phase, 'shop');
+  assert.equal(apply(shop, { type: 'leaveShop' }).encounter, 19);
+
+  let fight = apply(legacy, { type: 'route', routeId: 'steady' });
+  fight = migrateCampaignRun(fight);
+  assert.equal(fight.encounter, 11);
+  assert.ok(validateSavedRun(saved(fight)));
+  for (let target = 0; target < fight.enemies.length; target += 1) {
+    Object.assign(fight.enemies[target], { hp: 1, block: 0 });
+    fight.players[0].hand = ['jab'];
+    fight = apply(fight, { type: 'play', cardIndex: 0, target });
+  }
+  assert.equal(fight.phase, 'reward');
+  assert.ok(validateSavedRun(saved(fight)));
+  const next = apply(fight, { type: 'draft' });
+  assert.equal(next.encounter, 19);
+  assert.equal(next.phase, 'route');
+  assert.ok(validateSavedRun(saved(next)));
 });

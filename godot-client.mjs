@@ -1,6 +1,6 @@
 import {
   applyAction, canAffordCard, canRemoveRunCard, canTakeTurn, CARD_REMOVAL_PRICE, createRun, freeMoveAnimal, getCardDescription,
-  canSkipFight, grantsLevelUp, recruitOptions,
+  canSkipFight, grantsLevelUp, migrateCampaignRun, recruitOptions,
 } from './game.mjs';
 import {
   ACTS, CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, HARD_PERKS, MERCHANTS, MUTATIONS, POTIONS, TRAIL,
@@ -582,7 +582,11 @@ controls.addEventListener('click', (event) => {
     solo = createRun([pick], Date.now(), undefined, [companion(pick)], { shortCampaign: true });
     writeStorage(localStorage, soloKey, solo);
   });
-  if (action === 'resume-solo') return run(() => { solo = readStorage(localStorage, soloKey, null); });
+  if (action === 'resume-solo') return run(() => {
+    const saved = readStorage(localStorage, soloKey, null);
+    solo = migrateCampaignRun(saved);
+    if (solo !== saved && !writeStorage(localStorage, soloKey, solo)) throw new Error('Could not update the saved run.');
+  });
   if (action === 'host') return run(async () => {
     const pick = character();
     attach(await createRoom(pick));

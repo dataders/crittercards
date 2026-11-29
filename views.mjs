@@ -178,7 +178,7 @@ export function progress(state) {
   const actLength = state.shortCampaign ? CAMPAIGN_LEVELS_PER_ACT : LEVELS_PER_ACT;
   if (state.daily) return `<p class="progress-track" aria-label="Daily challenge progress">Level ${level} / ${LEVELS_PER_ACT}</p>`;
   return `<ol class="progress-track" aria-label="Campaign progress">${ACTS.map((_, index) =>
-    `<li class="${index < actIndex ? 'is-complete' : ''}" ${index === actIndex ? 'aria-current="step"' : ''}>Act ${index + 1}${index < actIndex ? ' · Cleared' : index === actIndex ? ` · ${level}/${actLength}` : ''}</li>`).join('')}</ol>`;
+    `<li class="${index < actIndex ? 'is-complete' : ''}" ${index === actIndex ? 'aria-current="step"' : ''}>Act ${index + 1}${index < actIndex ? ' · Cleared' : index === actIndex ? level > actLength ? ' · Finishing saved encounter' : ` · ${level}/${actLength}` : ''}</li>`).join('')}</ol>`;
 }
 
 export function purse(state) {
