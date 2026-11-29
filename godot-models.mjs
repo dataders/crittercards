@@ -1,6 +1,6 @@
 import {
   canAffordCard, canRemoveRunCard, canSkipFight, canTakeTurn, CARD_REMOVAL_PRICE,
-  freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveDamage, previewRoundDamage,
+  freeMoveAnimal, getCardDescription, grantsLevelUp, levelXp, previewMoveDamage, previewRoundDamage, regularWinsUntilLevelUp,
 } from './game.mjs';
 import {
   ACTS, CAMPS, CAMP_HEAL_PERCENT, campaignBattleTitle, campaignPosition, CARDS, COMBAT_TERMS,
@@ -8,7 +8,7 @@ import {
   isEliteRoute, levelPerkChoices, matchup, MERCHANTS, MUTATIONS, parseRecruitKey, potionPrice, POTIONS,
   POTION_LIMIT, rivalHealth, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition, TYPES,
 } from './data.mjs';
-import { intentBadgeAmount, intentLabel, regularLevelProgress } from './views.mjs';
+import { intentBadgeAmount, intentLabel } from './views.mjs';
 
 const signatureCards = new Set(Object.values(CRITTERS).map(({ signature }) => signature));
 const name = (id) => CRITTERS[id]?.name ?? '';
@@ -78,26 +78,52 @@ const choice = (id, label, description = '', extra = {}) => ({ id, label, descri
 const group = (title, options, description = '') => ({ title, options, description });
 const field = (id, label, options, extra = {}) => ({ id, label, value: options[0]?.id ?? '', options, ...extra });
 
+function routeRivals(state, route) {
+  const attackers = state.players.flatMap(({ critterId, companionId }) =>
+    [critterId, companionId].filter(Boolean));
+  return route.enemies.map((enemy) => {
+    const defender = CRITTERS[enemy.animal].type;
+    return {
+      name: enemy.name, animal: enemy.animal, element: TYPES[defender].name,
+      hp: rivalHealth(enemy, route, state.players.length), block: enemy.openingBlock ?? 0,
+      matchups: attackers.map((id) => {
+        const attacker = CRITTERS[id];
+        const multiplier = matchup(attacker.type, defender);
+        const advantage = Math.round((multiplier - 1) * 100);
+        const change = advantage > 0 ? `+${advantage}%` : `${advantage}%`;
+        const damage = advantage ? `${Math.abs(advantage)}% ${advantage > 0 ? 'more' : 'less'} damage` : 'normal damage';
+        return {
+          label: `${attacker.name} ${advantage ? change : 'even'}`,
+          detail: `${attacker.name} (${TYPES[attacker.type].name}) deals ${damage} to ${enemy.name} (${TYPES[defender].name}).`,
+          multiplier,
+        };
+      }),
+    };
+  });
+}
+
 function routeGroups(state, seat) {
   const { bossLevel } = trailPosition(state.encounter);
   const disabled = seat !== 0;
   const routes = routesForCampaignLevel(state.encounter, Boolean(state.shortCampaign))
     .filter(({ id }) => id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(state.encounter)))
     .map((route) => {
-    if (route.id === 'mystery') return choice('route:mystery', 'Mystery',
-      `50% reward · 50% hard fight. A reward ${bossLevel ? 'comes before the required boss fight' : 'skips this level’s fight'}.`,
-      { disabled });
-    const routeName = route.name.replace(/^(?:Level \d+|Final boss) · /, '');
-    const gold = route.goldPerEnemy * route.enemies.length;
-    const foes = route.enemies.map((enemy) =>
-      `${enemy.name} · ${rivalHealth(enemy, route, state.players.length)} HP`).join(' / ');
-    const elite = isEliteRoute(route);
-    const reward = route.trialReward ? `Featured card · ${CARDS[route.trialReward].name}` : 'Card draft';
-    const kind = route.trialReward ? 'Trial' : elite ? 'Elite' : 'Normal';
-    const levelUp = elite ? ' · Level up + perk' : '';
-    return choice(`route:${route.id}`, routeName,
-      `${kind} · ${gold} gold · ${reward}${levelUp}\n${foes}`, { disabled });
-  });
+      if (route.id === 'mystery') {
+        const outcome = bossLevel ? 'A reward comes before the required boss fight.' : 'A reward skips this level’s fight.';
+        return choice('route:mystery', 'Mystery', `Rivals are hidden. ${outcome}`, {
+          disabled, route: { kind: 'Mystery', reward: '50% reward · 50% hard fight', rivals: [] },
+        });
+      }
+      const routeName = route.name.replace(/^(?:Level \d+|Final boss) · /, '');
+      const gold = route.goldPerEnemy * route.enemies.length;
+      const elite = isEliteRoute(route);
+      const reward = route.trialReward ? `Featured card · ${CARDS[route.trialReward].name}` :
+        elite ? 'Level up, perk and card draft' : 'Card draft';
+      const kind = route.trialReward ? 'Trial' : elite ? 'Elite' : 'Normal';
+      return choice(`route:${route.id}`, routeName, route.subtitle ?? '', {
+        disabled, route: { kind, gold, reward, rivals: routeRivals(state, route) },
+      });
+    });
   const stops = [];
   if (CAMPS.includes(state.encounter) && !(state.visitedCamps ?? []).includes(state.encounter)) {
     stops.push(choice('route:camp', 'Campfire', 'Rest, upgrade a card or remove a card. Then return here.', { disabled }));
@@ -278,7 +304,9 @@ export function buildRunUI(state, {
   if (screen === 'route') {
     const { actIndex, level } = campaignPosition(state.encounter, state.shortCampaign);
     model.title = `${ACTS[actIndex].name} · Level ${level}`;
-    model.subtitle = [seat === 0 ? 'Choose one option for this level.' : 'Player 1 chooses the next route.', regularLevelProgress(state)].join(' ');
+    const wins = regularWinsUntilLevelUp(state);
+    const progress = wins === null ? 'Elite fights earn level-up XP.' : `${wins} regular ${wins === 1 ? 'win' : 'wins'} to level up.`;
+    model.subtitle = `${seat === 0 ? 'Choose one option.' : 'Player 1 chooses the next route.'} ${progress}`;
     model.groups = routeGroups(state, seat);
   } else if (screen === 'camp' || screen === 'shop') {
     model.title = screen === 'shop' ? MERCHANTS[state.encounter].name : 'Campfire';
