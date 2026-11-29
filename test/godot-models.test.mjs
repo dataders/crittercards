@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { CARDS, createRun, applyAction, jumpDevBattle, previewMoveDamage } from '../game.mjs';
+import { buildCombatUI, buildRunUI, damageForecast } from '../godot-models.mjs';
+
+function run(ids = ['fox']) {
+  return createRun(ids, 42, undefined, undefined, { shortCampaign: true, simultaneous: ids.length > 1 });
+}
+
+test('native route choices label alternatives, preserve regular-win progress, and enforce host authority', () => {
+  const state = run(['fox', 'hare']);
+  const host = buildRunUI(state);
+  const guest = buildRunUI(state, { seat: 1 });
+  assert.match(host.subtitle, /Choose one option.*3 regular wins/);
+  assert.match(guest.subtitle, /Player 1 chooses/);
+  assert.deepEqual(guest.hud.players.map(({ hp, level }) => [hp, level]), state.players.map(({ hp, level }) => [hp, level]));
+  const hostChoices = host.groups.flatMap(({ options }) => options);
+  const guestChoices = guest.groups.flatMap(({ options }) => options);
+  assert.ok(hostChoices.length >= 2 && hostChoices.every((option) => !option.disabled));
+  assert.ok(guestChoices.every((option) => option.disabled));
+  assert.equal(buildRunUI(state, { status: 'Checking connection' }).key, host.key);
+});
+
+test('native combat and inspection expose the same face and authoritative forecast for a targeted move', () => {
+  const state = applyAction(run(), { type: 'route', player: 0, routeId: 'steady' });
+  const player = state.players[0];
+  const index = player.hand.findIndex((id) => CARDS[id].damage && CARDS[id].target === 'enemy');
+  assert.ok(index >= 0);
+  const option = buildCombatUI(state, { selection: index });
+  const { id, name, text, cost, art } = option.hand[index];
+  const inspected = option.inspections.hand.find((card) => card.id === id);
+  assert.deepEqual([name, text, cost, art], [inspected.name, inspected.text, inspected.cost, inspected.art]);
+  const action = { type: 'play', player: 0, cardIndex: index, target: 0 };
+  const expected = previewMoveDamage(state, action)[0];
+  assert.equal(option.rivals[0].forecast, damageForecast(state, 0, action, 0));
+  assert.match(option.rivals[0].forecast, new RegExp(`${expected.hpLoss} HP loss`));
+  assert.equal(option.rivals[0].block, state.enemies[0].block);
+  assert.ok(option.rivals[0].intentDetail);
+});
+
+test('native shop includes Charlotte, priced cards and an explanation of potions', () => {
+  const state = jumpDevBattle(run(), 4, 1, { scene: 'merchant' });
+  const model = buildRunUI(state);
+  assert.equal(model.screen, 'shop');
+  assert.equal(model.portrait, 'charlotte');
+  assert.ok(model.groups.some(({ options }) => options.some(({ id }) => id === 'shop-talk')));
+  const cards = model.groups.find(({ title }) => title === 'Cards').options;
+  assert.ok(cards.length && cards.every(({ label, card }) => /gold/.test(label) && card.id && card.art));
+  const potions = model.groups.find(({ title }) => title === 'Potions');
+  assert.match(potions.description, /pouch/);
+  assert.ok(potions.options.every(({ label, description }) => /gold/.test(label) && description));
+});
+
+test('native reward uses separate seat choices and private recovery requires an explicit open', () => {
+  const state = jumpDevBattle(run(['fox', 'hare']), 3, 1, { scene: 'reward' });
+  const model = buildRunUI(state, { recoveryCode: 'local-fixture-only' });
+  const offers = model.fields.find(({ id }) => id === 'cardId');
+  assert.ok(offers.options.some(({ id }) => id === 'skip'));
+  assert.ok(offers.options.some(({ card }) => card?.id && card.art));
+  assert.equal(model.fields.some(({ id }) => id === 'privateCode'), false);
+  assert.equal(model.hud.recovery_available, true);
+  const opened = buildRunUI(state, { recoveryCode: 'local-fixture-only', recoveryOpen: true });
+  assert.equal(opened.fields.find(({ id }) => id === 'privateCode').readonly, true);
+  assert.deepEqual(opened.log, [...state.log].reverse());
+  state.rewardPicks[0] = true;
+  assert.equal(buildRunUI(state, { seat: 0 }).subtitle, 'Waiting for your partner.');
+  assert.ok(buildRunUI(state, { seat: 1 }).groups.some(({ options }) => options.some(({ id }) => id === 'draft')));
+});

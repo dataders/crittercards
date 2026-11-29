@@ -27,9 +27,9 @@ const staticFiles = new Set([
   '/index.html', '/soundtrack.html', '/styles.css', '/app.mjs', '/dev-box.mjs', '/game.mjs', '/transport.mjs',
   '/audio.mjs', '/solo-progress.mjs', '/combat-input.mjs', '/combat-effects.mjs', '/data.mjs', '/storage.mjs', '/view-state.mjs', '/views.mjs',
   '/assets/crittercards-soundtrack.zip', enchantedWoodsAlbum,
-  '/godot-client.html', '/godot-client.css', '/godot-client.mjs',
+  '/godot-client.html', '/godot-client.css', '/godot-client.mjs', '/godot-models.mjs',
   '/tutorial.css', '/tutorial.mjs',
-  ...['godot', 'godot-third-party', 'card-framework'].map((name) => '/godot-preview/licenses/' + name + '.txt'),
+  ...['godot', 'godot-third-party', 'card-framework', 'card-art'].map((name) => '/godot-preview/licenses/' + name + '.txt'),
   ...['html', 'js', 'wasm', 'pck', 'png', 'icon.png', 'apple-touch-icon.png',
     'audio.worklet.js', 'audio.position.worklet.js'].map((ext) => '/godot-preview/index.' + ext),
 ]);

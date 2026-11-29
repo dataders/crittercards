@@ -759,14 +759,19 @@ body:not([data-battle-area])::before {
 .game-stage { min-height: 0; overflow: auto; padding: .85rem .25rem 1.2rem; overscroll-behavior: contain; scrollbar-width: thin; }
 .game-stage[data-scene='combat'] { overflow: hidden; padding: 0; }
 #godot-battle { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: .6rem; }
-.godot-battle-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .35rem .65rem;
-  padding: .25rem;
+.godot-shell-tools { min-width: 0; }
+.game-main:has(> .godot-shell-tools + #godot-battle:not([hidden])) {
+  grid-template-rows: min-content minmax(0, 1fr);
 }
-.godot-aim-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.godot-fallback { display: flex; align-items: center; gap: .65rem; padding: .4rem; }
+.game-main[data-godot-run] { width: min(100%, 90rem); }
+.game-main[data-godot-run] #godot-battle { border-radius: 0; }
+.app-shell:has(.game-main[data-godot-run]) > .site-header:not(:has(.game-menu[open])) { display: none; }
+.app-shell:has(.game-main[data-godot-run]) > .site-header:has(.game-menu[open]) {
+  position: absolute;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) auto env(safe-area-inset-left);
+  background: var(--forest-deep);
+}
 .duel-status {
   display: flex;
   flex-wrap: wrap;
@@ -847,18 +852,6 @@ body:not([data-battle-area])::before {
   background: currentColor;
   clip-path: polygon(0 0, 100% 0, 90% 62%, 50% 100%, 10% 62%);
 }
-.game-stage:has(.godot-battle-tools) { display: flex; flex-direction: column; }
-.game-stage:has(.godot-battle-tools) .combat-screen { flex: 1; min-height: 0; height: auto; }
-.game-main[data-godot-combat] { grid-template-rows: min-content minmax(0, 1fr); }
-.game-main[data-godot-combat] .game-stage { overflow: visible; }
-.game-main[data-godot-combat] .combat-screen { display: block; flex: none; }
-.game-main[data-godot-combat] .fight-heading { padding-block: .15rem; }
-.game-main[data-godot-combat] .combat-screen .arena-scroll,
-.game-main[data-godot-combat] .hand-panel > :not(.hud-instructions, .combat-actions),
-.game-main[data-godot-combat] .hud-instructions > :not(.round-damage),
-.game-main[data-godot-combat] .combat-actions > :not([data-id="deck"]) { display: none; }
-.game-main[data-godot-combat] .hand-panel { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .25rem; }
-.game-main[data-godot-combat] .combat-info-panel { z-index: 14; }
 .game-main > .feedback {
   position: absolute;
   z-index: 15;
@@ -877,9 +870,6 @@ body:not([data-battle-area])::before {
 }
 .game-main:has(> .feedback:not(:empty) + .game-stage[data-scene='combat']) {
   grid-template-rows: auto minmax(0, 1fr);
-}
-.game-main[data-godot-combat]:has(> .feedback:not(:empty) + .game-stage[data-scene='combat']) {
-  grid-template-rows: min-content min-content minmax(0, 1fr);
 }
 .game-main > .feedback:not(:empty):has(+ .game-stage[data-scene='combat']) {
   position: static;
@@ -1856,7 +1846,6 @@ body:not([data-battle-area])::before {
   .setup-screen > .mode-picker .button { min-block-size: 2.75rem; }
   dialog { overscroll-behavior: contain; }
   dialog .field :is(input, select, textarea) { font-size: 1rem; }
-  .game-main[data-godot-combat] .game-stage { min-inline-size: 0; }
 }
 
 @media (max-width: 38rem) {
@@ -1894,7 +1883,7 @@ body:not([data-battle-area])::before {
   }
   .game-main:not([data-godot-combat]) .arena-scroll { overflow: visible; }
   .combat-screen .hand-heading :is([data-do='end'], .hand-pagination .button),
-  .combat-screen .fight-heading .button, .godot-battle-tools .button { min-block-size: 2.75rem; }
+  .combat-screen .fight-heading .button { min-block-size: 2.75rem; }
   .combat-screen .hand-pagination .button { min-inline-size: 2.75rem; }
   .combat-screen .combat-hand { justify-content: start; grid-auto-columns: clamp(6.4rem, 32vw, 9rem); }
   .combat-screen .combat-hand .play-card { min-height: 7.1rem; }
@@ -1902,16 +1891,4 @@ body:not([data-battle-area])::before {
   .bot-queue button, .duel-status button { min-block-size: 2.75rem; }
 }
 
-.game-main[data-godot-compact] {
-  grid-template-rows: min-content minmax(0, 1fr);
-  overflow: hidden;
-}
-.game-main[data-godot-compact]:has(> .feedback:not(:empty) + .game-stage[data-scene='combat']) {
-  grid-template-rows: min-content min-content minmax(0, 1fr);
-}
-.game-main[data-godot-compact] .game-stage { padding: 0; }
-.game-main[data-godot-compact] .combat-screen,
-.game-main[data-godot-compact] .godot-battle-tools,
-.game-main[data-godot-compact] .godot-rival-health,
-.game-main[data-godot-compact] .godot-battle-log { display: none; }
 .game-menu-panel .godot-battle-log ol { position: static; }

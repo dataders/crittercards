@@ -1,5 +1,20 @@
 # Crittercards roadmap and coordination
 
+## November 28 playtest recovery
+
+The combat-rules PR and stacked Godot PR restore the playtest build. The manual-save cleanup can ship independently. Priorities are reliable actions, choices players can understand, and combat results they can account for.
+
+| Order | Work | Acceptance check |
+| --- | --- | --- |
+| 1 | Recover the illustrated cards, combat controls, and inspection views from the Godot opening branch. | Hand, draw, discard, shop and rewards share one card face. The blue energy cost stays visible. Click or tap to aim and drag to a rival both spend exactly one card. Invalid drops spend nothing. |
+| 2 | Verify forecasts, current Block, rival intent, traits and status durations against the shared rules. Investigate healing and Block steal. | Damage forecasts reconcile with Block and HP loss, including resistance, Strength and multi-hit attacks. Heal intent and the battle log identify actual healing. Intent appears above the rival, apart from current Block. |
+| 3 | Move play screens into Godot and keep run vitals visible. | The same top bar shows trail level, HP, status and gold during battle, route selection, camp, shop and reward/level-up. Route choices read as alternatives. Players can read shop prices and potions, inspect a draft, and scroll the battle log. |
+| 4 | Integrate, export, and verify the candidate. | Run the Node suite and seeded campaign replays, native Godot UI checks, and the two-client room smoke. Exercise a fresh exported build on desktop and a narrow touch viewport. Check co-op convergence and resume separately from rules and rendering. Record evidence on the PR. |
+
+The current baseline already shortens new campaigns to 30 levels, adds 40 draft cards, varies campaign rivals, and tells players how many regular wins remain before leveling up. The recovery work keeps those changes. The next measured playtest should check pacing and fight variety on this campaign, then evaluate whether the optional-fight labels and companion control need further changes.
+
+## November 27 planning snapshot
+
 Snapshot for November 27, 2026. Use this document to coordinate work. GitHub [#9](https://github.com/dataders/crittercards/issues/9) is the public roadmap umbrella. Existing issues #1–#9 were updated and issues [#10](https://github.com/dataders/crittercards/issues/10), [#11](https://github.com/dataders/crittercards/issues/11), and [#12](https://github.com/dataders/crittercards/issues/12) were created. CC labels are local references.
 
 ## Milestones

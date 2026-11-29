@@ -12,8 +12,9 @@ import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloPro
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
+import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
 import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
-import { actionCard, art, energyBadge, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, escape, intentBadgeAmount, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
+import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
 
@@ -45,6 +46,9 @@ let godotLoadTimer;
 let godotLoadFailed = false;
 let godotAim = null;
 let godotTurn;
+let godotRunKey;
+let godotRecoveryOpen = false;
+const nativeCampaignPhases = new Set(['combat', 'route', 'camp', 'shop', 'reward']);
 let godotAutosave = false;
 const closeEffectHelp = createEffectHelp(game, document.querySelector('#effect-tooltip'));
 const runTools = document.querySelector('#run-tools');
@@ -1444,19 +1448,30 @@ function animateCombatMotion(motion) {
   }
 }
 
+function godotSceneSeat(state) {
+  if (state.phase === 'combat') return combatSeat(state, ui.room);
+  if (ui.room) return ui.room.seat;
+  const decisions = state.phase === 'reward' ? state.rewardPicks : state.phase === 'camp' ? state.campChoices : [];
+  return Math.max(0, decisions.findIndex((choice) => !choice));
+}
+
+function godotRunModel(state, seat = godotSceneSeat(state)) {
+  return buildRunUI(state, {
+    seat, pending: ui.pending, status: ui.error || (ui.notice === 'Saved game loaded.' ? '' : ui.notice),
+    recruits: state.phase === 'reward' ? availableRecruits(state, seat) : [],
+    selections: { perkId: ui.perks[seat], hardPerkId: ui.hardPerks[seat], cardId: ui.drafts[seat], recruit: ui.recruitSelections[seat] },
+    recoveryOpen: godotRecoveryOpen, recoveryCode: ui.room?.seat === 0 ? ui.room.recoveryCode : '',
+  });
+}
+
 function updateGodotBattle(state, primary) {
   godotFrame.hidden = !primary;
-  if (state?.phase !== 'combat') {
-    godotAim = null;
-    godotTurn = undefined;
-    godotDelivery?.('{"active":false}');
-    return;
-  }
-  const seat = combatSeat(state, ui.room);
-  const player = state.players[seat];
   if (!primary) {
     godotAim = null;
-    godotDelivery?.('{"active":false}');
+    godotTurn = undefined;
+    godotRunKey = undefined;
+    godotRecoveryOpen = false;
+    godotDelivery?.('{"active":false,"run_ui":{}}');
     return;
   }
   if (!godotFrame.hasAttribute('src')) {
@@ -1466,44 +1481,16 @@ function updateGodotBattle(state, primary) {
       render();
     }, 12000);
   }
-  const enabled = !ui.pending && canTakeTurn(state, seat) && (!ui.room || ui.room.seat === seat);
-  const card = (id, index) => ({
-    id, index, name: CARDS[id].name, cost: String(CARDS[id].cost),
-    text: getCardDescription(state, seat, id, { compact: true }),
-    detail: getCardDescription(state, seat, id),
-    enabled: enabled && canAffordCard(CARDS[id], player.energy),
-    selected: godotAim === index,
-    targeted: CARDS[id].target === 'enemy',
+  const seat = godotSceneSeat(state);
+  const runKey = [state.runId, state.encounter, state.phase].join(':');
+  if (runKey !== godotRunKey) godotRecoveryOpen = false;
+  godotRunKey = runKey;
+  const model = buildCombatUI(state, {
+    seat, pending: ui.pending || Boolean(ui.room && ui.room.seat !== seat), selection: godotAim,
+    compact: compactCombat.matches, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    skin: equippedSkin(state.players[seat].critterId),
   });
-  const phonePreview = (target) => {
-    if (!compactCombat.matches || !enabled || godotAim === null) return null;
-    if (Number.isInteger(godotAim) && !CARDS[player.hand[godotAim]]?.damage) return null;
-    const action = godotAim === 'companion' ? { type: 'companionStrike', player: seat, target }
-      : { type: 'play', player: seat, cardIndex: godotAim, target };
-    return previewMoveDamage(state, action)?.[target] ?? null;
-  };
-  godotDelivery?.(JSON.stringify({
-    active: true, enabled, targeting: godotAim !== null, round: state.round, title: state.duel ? '1v1 Duel' : campaignBattleTitle(state, getEncounter(state).name),
-    compact: compactCombat.matches,
-    area: trailPosition(state.encounter).actIndex,
-    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-    player: { name: CRITTERS[player.critterId].name, animal: player.critterId, hp: player.hp, maxHp: player.maxHp, block: player.block, skin: equippedSkin(player.critterId) },
-    energy: player.energy, reserveEnergy: player.reserveEnergy, draw: player.drawPile.length, hand: player.hand.map(card), discard: player.discardPile.map(card),
-    companion: Boolean(freeMoveAnimal(state, player) && !player.companionUsed && enabled),
-    potions: (player.potions ?? []).map((id) => ({
-      name: POTIONS[id].name, text: POTIONS[id].description,
-      enabled: enabled && (!POTIONS[id].heal || player.hp < player.maxHp),
-    })),
-    rivals: state.enemies.map((enemy, index) => ({
-      index, name: [MUTATIONS[enemy.mutation]?.name, enemy.name].filter(Boolean).join(' '),
-      animal: enemy.animal, hp: enemy.hp, maxHp: enemy.maxHp, block: enemy.block, skin: enemy.mutation,
-      vulnerable: enemy.vulnerable, frail: enemy.frail,
-      intentType: enemy.intent?.type,
-      intentAmount: intentBadgeAmount(enemy.intent, enemy, state),
-      intent: state.duel ? 'Opponent' : intentLabel(enemy.intent, enemy, state, true),
-      damagePreview: phonePreview(index),
-    })),
-  }));
+  godotDelivery?.(JSON.stringify({ ...model, run_ui: godotRunModel(state, seat) }));
 }
 
 function godotBattleLog(state) {
@@ -1514,33 +1501,74 @@ function godotBattleLog(state) {
   </details>` : '';
 }
 
-function godotBattleTools(state) {
-  const seat = combatSeat(state, ui.room);
-  const player = state.players[seat];
-  const partner = state.players[1 - seat];
-  const rivals = `<ul class="godot-rival-health" aria-label="Rival health">${state.enemies.map((enemy) => `
-    <li><span>${escape([MUTATIONS[enemy.mutation]?.name, enemy.name].filter(Boolean).join(' '))}</span>
-    <strong>${enemy.hp}/${enemy.maxHp} HP</strong>
-    <span class="godot-block" aria-label="${enemy.block} Block">${enemy.block}</span>
-    <progress class="godot-health-meter" aria-label="${escape(enemy.name)} HP" value="${enemy.hp}" max="${enemy.maxHp}"></progress>
-    </li>`).join('')}</ul>`;
-  const aimChoices = compactCombat.matches || godotAim === null || ui.pending || !canTakeTurn(state, seat) ? '' : state.enemies.map((enemy, target) => {
-    if (enemy.hp <= 0) return '';
-    const action = godotAim === 'companion'
-      ? { type: 'companionStrike', player: seat, target }
-      : { type: 'play', player: seat, target, cardIndex: godotAim };
-    const damage = previewMoveDamage(state, action)?.[target];
-    return button(escape(enemy.name) + (damage ? ` · ${damage.hpLoss} HP, ${damage.blocked} blocked` : ''),
-      'aim-godot-target', { data: `data-index="${target}"` });
-  }).join('');
-  return `<div class="godot-battle-tools">
-    ${button(useBrowserCombatControls() ? 'Use Godot combat' : 'Use browser combat controls', 'toggle-godot-controls')}
-    ${godotLoadFailed ? button('Retry Godot combat', 'retry-godot') : ''}
-    ${!useBrowserCombatControls() && !godotLoadFailed ? `<span role="status">${!godotDelivery ? 'Loading Godot combat…' :
-      `${escape(playerName(seat))} · ${escape(CRITTERS[player.critterId].name)} · ${player.hp}/${player.maxHp} HP${canTakeTurn(state, seat) ? '' : ' · Waiting'}`}</span>
-      ${partner && !state.duel ? `<span>${escape(playerName(1 - seat))} · ${escape(CRITTERS[partner.critterId].name)} · ${partner.hp}/${partner.maxHp} HP${partner.hp <= 0 ? ' · Knocked out' : state.endedTurns?.[1 - seat] ? ' · Turn ended' : ''}</span>` : ''}
-      ${godotAim !== null && !compactCombat.matches ? `<div class="godot-aim-tools" aria-label="Choose a rival">${aimChoices}${button('Cancel aim', 'cancel-godot-aim')}</div>` : ''}` : ''}
-  </div>${!useBrowserCombatControls() && !godotLoadFailed ? rivals + godotBattleLog(state) : ''}`;
+function showGodotMenu() {
+  const menu = document.querySelector('.game-menu');
+  menu.open = true;
+  const first = menu.querySelector('button:not(:disabled), a[href]');
+  first?.focus({ preventScroll: true });
+}
+
+function godotUiAction(state, action, payload) {
+  if (ui.pending || typeof action !== 'string') return;
+  const player = godotSceneSeat(state);
+  const model = godotRunModel(state, player);
+  if (action === 'menu') return showGodotMenu();
+  if (action === 'room-code' && model.hud.recovery_available) {
+    godotRecoveryOpen = !godotRecoveryOpen;
+    render();
+    return;
+  }
+  if (action === 'copy-room-code' && model.hud.recovery_available && godotRecoveryOpen) {
+    return runRemote(async () => {
+      ui.error = '';
+      try {
+        await navigator.clipboard.writeText(ui.room.recoveryCode);
+        ui.notice = 'Recovery code copied. Keep it private.';
+      } catch {
+        ui.notice = 'Select the code and copy it manually.';
+      }
+    });
+  }
+  if (!model.groups.some(({ options }) => options.some((option) => option.id === action && !option.disabled))) return;
+  ui.error = '';
+  ui.notice = '';
+  startMusic(state);
+  if (action === 'shop-talk') {
+    shopTalkReply.textContent = 'Good to see you. What’s on your mind?';
+    shopTalk.showModal();
+    shopTalk.querySelector('[data-do="shop-topic"]').focus();
+    return;
+  }
+  if (action === 'draft') {
+    let values;
+    try { values = JSON.parse(payload); } catch { return; }
+    const found = Object.fromEntries(model.fields.filter(({ options }) => options).map((field) => {
+      const value = values?.[field.id];
+      return [field.id, field.options.some(({ id }) => id === value) ? value : field.value];
+    }));
+    const { cardId, perkId, hardPerkId, recruit } = found;
+    if (perkId === '' || hardPerkId === '' || cardId === '') {
+      ui.error = perkId === '' ? 'Choose a level perk.' : hardPerkId === '' ? 'Choose a Hard route perk.' : 'Choose a card or skip it.';
+      render();
+      return;
+    }
+    ui.perks[player] = perkId;
+    ui.hardPerks[player] = hardPerkId;
+    ui.drafts[player] = cardId;
+    ui.recruitSelections[player] = recruit;
+    const selected = parseRecruitKey(recruit);
+    return dispatch({ type: 'draft', player, cardId: cardId === 'skip' ? null : cardId, perkId, hardPerkId: hardPerkId ?? null,
+      recruitId: selected?.id ?? null, recruitMutation: selected?.mutation ?? null });
+  }
+  const [kind, id] = action.split(':');
+  if (kind === 'route') return dispatch({ type: 'route', player, routeId: id });
+  if (kind === 'buy') return dispatch({ type: 'buy', player, cardId: id });
+  if (kind === 'buy-potion') return dispatch({ type: 'buyPotion', player, potionId: id });
+  if (kind === 'leave-shop') return dispatch({ type: 'leaveShop', player });
+  if (kind === 'remove' && state.phase === 'shop') return dispatch({ type: 'removeCard', player, cardIndex: Number(id) });
+  if (['heal', 'upgrade', 'remove'].includes(kind)) {
+    return dispatch({ type: 'camp', player, choice: kind, ...(id !== undefined ? { cardIndex: Number(id) } : {}) });
+  }
 }
 
 if (godotMode) window.crittercardsGodot = {
@@ -1550,16 +1578,23 @@ if (godotMode) window.crittercardsGodot = {
     godotDelivery = callback;
     render();
   },
+  dragForecast(index, target, cardId) {
+    const state = ui.room ? ui.room.state : ui.run;
+    if (godotFrame.hidden || ui.pending || state?.phase !== 'combat') return '';
+    const player = combatSeat(state, ui.room);
+    if (!canTakeTurn(state, player) || (ui.room && ui.room.seat !== player)) return '';
+    const currentId = state.players[player].hand[index];
+    const card = CARDS[currentId];
+    if ((cardId !== undefined && cardId !== currentId) ||
+        card?.target !== 'enemy' || !canAffordCard(card, state.players[player].energy)) return '';
+    return damageForecast(state, player, { type: 'play', cardIndex: index }, target);
+  },
   input(kind, index, target, cardId) {
     const state = ui.room ? ui.room.state : ui.run;
-    if (godotFrame.hidden || state?.phase !== 'combat') return;
+    if (godotFrame.hidden || !state) return;
+    if (kind === 'ui_action') return godotUiAction(state, index, target);
+    if (state.phase !== 'combat') return;
     const player = combatSeat(state, ui.room);
-    if (kind === 'draw' || kind === 'discard') {
-      battleCardsView = { seat: player, kind };
-      renderBattleCards(state);
-      if (!battleDeck.open) battleDeck.showModal();
-      return;
-    }
     if (kind === 'cancel' && godotAim !== null) {
       godotAim = null;
       render();
@@ -1567,10 +1602,9 @@ if (godotMode) window.crittercardsGodot = {
     }
     if (ui.pending || !canTakeTurn(state, player) || (ui.room && ui.room.seat !== player)) return;
     const fighter = state.players[player];
-    const play = (cardIndex, target, draggedId) => {
+    const play = (cardIndex, target) => {
       const card = CARDS[fighter.hand[cardIndex]];
       if (!card || !canAffordCard(card, fighter.energy) ||
-          (draggedId !== undefined && fighter.hand[cardIndex] !== draggedId) ||
           (card.target === 'enemy' ? !state.enemies[target]?.hp : Number.isInteger(target) && target >= 0)) return;
       godotAim = null;
       startMusic(state);
@@ -1581,8 +1615,10 @@ if (godotMode) window.crittercardsGodot = {
       if (!card || !canAffordCard(card, fighter.energy)) return;
       if (card.target !== 'enemy') return play(index);
       godotAim = godotAim === index ? null : index;
-    } else if (kind === 'drag') return play(index, target, cardId);
-    else if (kind === 'target' && state.enemies[index]?.hp > 0) {
+    } else if (kind === 'drag') {
+      if (typeof cardId !== 'string' || fighter.hand[index] !== cardId) return;
+      return play(index, target);
+    } else if (kind === 'target' && state.enemies[index]?.hp > 0) {
       if (Number.isInteger(godotAim)) return play(godotAim, index);
       if (godotAim !== 'companion' || !freeMoveAnimal(state, fighter) || fighter.companionUsed) return;
       godotAim = null;
@@ -1636,8 +1672,10 @@ function render() {
   const state = ui.room ? ui.room.state : ui.run;
   if (shopTalk.open && state?.phase !== 'shop') shopTalk.close();
   const godotBattle = godotMode && state?.phase === 'combat';
-  const primaryGodot = godotBattle && !useBrowserCombatControls() && !godotLoadFailed;
-  if (primaryGodot) {
+  const godotCampaign = godotMode && state && !state.daily && !state.duel && nativeCampaignPhases.has(state.phase);
+  const canUseGodot = godotBattle || godotCampaign;
+  const primaryGodot = canUseGodot && !useBrowserCombatControls() && !godotLoadFailed;
+  if (primaryGodot && godotBattle) {
     const seat = combatSeat(state, ui.room);
     const turn = JSON.stringify([state.runId, combatTurn(state, seat), state.players[seat].hand]);
     if (turn !== godotTurn) godotAim = null;
@@ -1655,30 +1693,33 @@ function render() {
   const messages = `<div class="feedback" aria-live="polite">${ui.error ? `<p class="error-line" role="alert">${escape(ui.error)}</p>` : ''}${ui.notice ? `<p class="status-line">${escape(ui.notice)}</p>` : ''}</div>`;
   const enteringFlip = state?.phase === 'duelFlip' && previousStage?.dataset.scene !== 'duelFlip';
   const runScenes = { route: trailMap, camp: campScreen, shop: merchantShop, combat: (state) => combat(state, { ...ui, skinFor: (id, seat) => !ui.room || ui.room.seat === seat ? equippedSkin(id) : null }), reward: rewards, victory: conclusion, defeat: conclusion, duelFlip: (state) => duelFlipScreen(state, enteringFlip), duelResult: conclusion };
-  const scene = state ? runScenes[state.phase](state) : ui.reconnect
+  const scene = primaryGodot ? '' : state ? runScenes[state.phase](state) : ui.reconnect
     ? `<section class="lobby-panel"><h1>Reconnect to room ${escape(ui.reconnect.code)}</h1><p>The room is not available yet. If the server restarted, Player 1 can restore it with their recovery code. Your seat is saved in this tab.</p><div class="turn-actions">${button('Retry connection', 'retry-room', { style: 'primary', disabled: ui.pending })}${button('Return to setup', 'forget-room', { disabled: ui.pending })}</div>${roomRecoveryForm()}</section>`
     : lobby();
   const saveControl = state && !state.daily && (!state.duel || state.practiceBot) && !['victory', 'defeat', 'duelResult'].includes(state.phase)
     ? `<div class="save-controls">${button('Save game', 'save', { disabled: ui.pending })}<span class="muted">Saved in this browser${ui.room ? ' · resumes on one screen' : ''}</span></div>` : '';
-  const compactTools = primaryGodot && compactCombat.matches ? `
-    ${button('Use browser combat controls', 'toggle-godot-controls', { style: 'ghost' })}
-    ${button('Inspect hand', 'view-battle-deck', { style: 'ghost', data: `data-seat="${combatSeat(state, ui.room)}" data-id="hand" aria-haspopup="dialog"` })}
-    ${godotBattleLog(state)}` : '';
+  const browserControls = canUseGodot ? button(primaryGodot ? 'Use browser game controls' : 'Use Godot game controls', 'toggle-godot-controls', { style: 'ghost' }) : '';
+  const retryGodot = canUseGodot && godotLoadFailed ? button('Retry Godot', 'retry-godot') : '';
   const discardSave = state && savedRunStatus(localStorage).saved ? button('Discard manual save', 'discard-manual-save', { style: 'ghost', disabled: ui.pending }) : '';
-  const nextToolsMarkup = saveControl + discardSave + (state ? recoveryControls(ui.room) : '') + compactTools;
+  const nextToolsMarkup = saveControl + discardSave + (state ? recoveryControls(ui.room) : '') + browserControls + retryGodot;
   if (nextToolsMarkup !== runToolsMarkup) {
     runTools.innerHTML = nextToolsMarkup;
     runToolsMarkup = nextToolsMarkup;
   }
   for (const child of [...game.children]) if (child !== godotFrame) child.remove();
-  game.toggleAttribute('data-godot-combat', primaryGodot);
-  game.toggleAttribute('data-godot-compact', primaryGodot && compactCombat.matches);
-  game.insertAdjacentHTML('afterbegin', `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${botQueueStatus(ui.room)}${state?.duel ? duelStatus(state) : ''}${godotBattle ? godotBattleTools(state) : ''}${scene}</div>`);
+  game.toggleAttribute('data-godot-combat', Boolean(primaryGodot && godotBattle));
+  game.toggleAttribute('data-godot-run', Boolean(primaryGodot && godotDelivery && godotCampaign));
+  const duelTools = botQueueStatus(ui.room) + (state?.duel ? duelStatus(state) : '');
+  const loading = primaryGodot && !godotDelivery ? '<p class="status-line" role="status">Loading Godot…</p>' : '';
+  const fallback = loading || (canUseGodot && !primaryGodot) ? `<div class="godot-fallback">${loading}${godotLoadFailed ? retryGodot : browserControls}</div>` : '';
+  const stage = primaryGodot ? (duelTools || fallback ? `<div class="godot-shell-tools">${duelTools}${fallback}</div>` : '') :
+    `${messages}<div class="game-stage" data-scene="${state?.phase ?? 'lobby'}">${duelTools}${fallback}${scene}</div>`;
+  game.insertAdjacentHTML('afterbegin', stage);
   refreshDuelClock();
   if (godotMode) updateGodotBattle(state, primaryGodot);
   const focusedGameField = restoreViewState(game, gameView);
   const focusedToolsField = restoreViewState(runTools, toolsView);
-  if (!ui.scrollToTop) {
+  if (!ui.scrollToTop && !primaryGodot) {
     game.querySelector('.game-stage').scrollTop = stageTop;
     if (state?.phase === 'combat') {
       game.querySelector('.arena-scroll').scrollTop = arenaTop;
@@ -1702,6 +1743,7 @@ function render() {
     }
     if (enteringFlip) game.querySelector('#duel-flip-title')?.focus({ preventScroll: true });
     else if (equivalent) equivalent.focus({ preventScroll: true });
+    else if (primaryGodot && godotDelivery && previousStage && previousStage.dataset.scene !== state.phase) godotFrame.focus({ preventScroll: true });
     else if (state?.phase === 'reward' && previousStage?.dataset.scene !== 'reward') game.querySelector('#reward-title')?.focus({ preventScroll: true });
     else if (state?.phase === 'route' && previousStage?.dataset.scene === 'reward') game.querySelector('#area-title')?.focus({ preventScroll: true });
     else if (state?.phase === 'combat' && !primaryGodot && (!previousBattle || hadBattleFocus)) {
@@ -2395,8 +2437,7 @@ document.addEventListener('click', async (event) => {
     control.closest('.game-menu').open = false;
     return;
   }
-  if (action === 'aim-godot-target' && godotMode) return window.crittercardsGodot.input('target', index);
-  if (action === 'toggle-godot-controls' || action === 'retry-godot' || action === 'cancel-godot-aim') {
+  if (action === 'toggle-godot-controls' || action === 'retry-godot') {
     godotAim = null;
     if (action === 'toggle-godot-controls') {
       combatControlPreference = !useBrowserCombatControls();
@@ -2407,6 +2448,7 @@ document.addEventListener('click', async (event) => {
       godotLoadFailed = false;
       combatControlPreference = false;
       godotDelivery = undefined;
+      clearTimeout(godotLoadTimer);
       godotFrame.removeAttribute('src');
     }
     render();
