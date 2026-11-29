@@ -1,4 +1,4 @@
-import { ACTS, CARDS, CRITTERS, COMPANION_ABILITIES, FLOODGATE_RECOIL_PERCENT, FRAIL_BLOCK_LOSS, HARD_PERKS, LEVELS_PER_ACT, TRAIL, TYPES, briarHealer, canAffordCard, canTakeTurn, freeMoveAnimal, getCardDescription, getCompanionDescription, getEncounter, levelXp, LEVEL_UP_XP, matchup, previewRoundDamage, trailPosition } from './game.mjs';
+import { ACTS, CARDS, CRITTERS, COMPANION_ABILITIES, FLOODGATE_RECOIL_PERCENT, FRAIL_BLOCK_LOSS, HARD_PERKS, LEVELS_PER_ACT, TRAIL, TYPES, briarHealer, canAffordCard, canTakeTurn, freeMoveAnimal, getCardDescription, getCompanionDescription, getEncounter, levelXp, LEVEL_UP_XP, matchup, previewRoundDamage, regularWinsUntilLevelUp, trailPosition } from './game.mjs';
 import { CAMPAIGN_LEVELS_PER_ACT, campaignBattleTitle, campaignPosition, COMBAT_TERMS, MUTATIONS, POTIONS, POTION_LIMIT } from './data.mjs';
 
 export const playerName = (seat) => `Player ${seat + 1}`;
@@ -37,6 +37,12 @@ export function portraitAsset(animal, mutation) {
 
 export function art(animal, className, fallback = animal, mutation) {
   return `<span class="${className}"${mutation ? ` data-mutation="${escape(mutation)}"` : ''}><img src="${escape(portraitAsset(animal, mutation))}" alt="" width="384" height="${mutation === 'glitched' ? 384 : 512}" ${className === 'critter-art' ? 'loading="lazy"' : ''}><span class="art-fallback" hidden aria-hidden="true">${escape(fallback)}</span></span>`;
+}
+
+export function regularLevelProgress(state) {
+  const wins = regularWinsUntilLevelUp(state);
+  if (wins === null) return 'Defeat rivals in an Elite fight to earn XP.';
+  return `${wins} regular ${wins === 1 ? 'win' : 'wins'} to your next level-up. Elite wins level you up immediately.`;
 }
 
 export function levelMeter(state, seat, { showName = false } = {}) {

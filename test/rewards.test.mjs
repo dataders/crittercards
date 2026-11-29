@@ -3,6 +3,7 @@ import test from 'node:test';
 import { applyAction, CARDS, CRITTERS, createRun, grantsLevelUp, levelXp, LEVEL_UP_XP } from '../game.mjs';
 
 import { ACTS, CAMPAIGN_DRAFT_CARDS, campaignActEncounters, deckLibrary, routesForCampaignLevel, SKIP_FIGHT_ROUTE, trailPosition } from '../data.mjs';
+import { regularLevelProgress } from '../views.mjs';
 import { validateSavedRun } from '../storage.mjs';
 
 const route = (state, routeId = 'steady') => applyAction(state, { type: 'route', player: 0, routeId });
@@ -302,6 +303,7 @@ test('every third regular win grants a perk to both players, independent of othe
     visitedShops: [3],
   });
   assert.equal(levelXp(run, 0), 66);
+  assert.match(regularLevelProgress(run), /^1 regular win to your next level-up/);
   let battle = route(run);
   battle.players[0].hand = ['jab', 'jab'];
   for (const enemy of battle.enemies) Object.assign(enemy, { hp: 1, block: 0 });
@@ -317,6 +319,7 @@ test('every third regular win grants a perk to both players, independent of othe
   const next = draft(restored.state, { player: 1, perkId: 'shell' });
   assert.deepEqual(next.players.map(({ level, perks }) => [level, perks]), [[2, ['shell']], [2, ['shell']]]);
   assert.equal(levelXp(next, 0), 0);
+  assert.match(regularLevelProgress(next), /^3 regular wins to your next level-up/);
 });
 
 test('the two main campaign routes have different lineups and the chosen roster survives a save', () => {

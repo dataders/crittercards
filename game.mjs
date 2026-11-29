@@ -501,11 +501,14 @@ function priorRegularWins(state) {
     TRAIL[level].some((route) => route.id === id && route.difficulty === 'Standard')).length;
 }
 
+export function regularWinsUntilLevelUp(state) {
+  return state.shortCampaign ? REGULAR_WINS_PER_LEVEL - priorRegularWins(state) % REGULAR_WINS_PER_LEVEL : null;
+}
+
 function finishEncounter(state) {
   const encounter = getEncounter(state);
   state.eliteReward = isEliteRoute(encounter);
-  if (state.shortCampaign && encounter.difficulty === 'Standard' &&
-      (priorRegularWins(state) + 1) % REGULAR_WINS_PER_LEVEL === 0) state.regularLevelUp = true;
+  if (encounter.difficulty === 'Standard' && regularWinsUntilLevelUp(state) === 1) state.regularLevelUp = true;
   const recovery = state.eliteReward ? 3 : 2;
   for (const player of state.players) {
     heal(player, recovery * player.perks.filter((perk) => perk === 'renewal').length);
