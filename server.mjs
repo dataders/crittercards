@@ -18,6 +18,7 @@ const disconnectAfter = 8000;
 const roomCapacity = 300;
 const jsonLimit = 65536;
 const cachedRecoveryCodes = new WeakMap();
+const roomInstances = new WeakMap();
 const codeAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const concurrentCombatActions = new Set(['play', 'companionStrike', 'usePotion', 'endTurn']);
 const hourSoundtrackFile = 'crittercards-faster-soundtrack-one-hour.mp3';
@@ -237,6 +238,11 @@ function signedRecoveryCode(room) {
   return code;
 }
 
+function roomInstanceId(room) {
+  if (!roomInstances.has(room)) roomInstances.set(room, randomBytes(12).toString('base64url'));
+  return roomInstances.get(room);
+}
+
 function snapshot(room, seat) {
   const state = room.duel && room.state ? {
     ...room.state,
@@ -252,6 +258,7 @@ function snapshot(room, seat) {
     seat,
     state,
     revision: room.revision,
+    instanceId: roomInstanceId(room),
     publicMatch: room.publicMatch,
     duel: room.duel === true,
     joined: [true, Boolean(room.tokens[1] || room.bot)],
@@ -331,7 +338,7 @@ function seriesRecap(room) {
 }
 
 function waitingHumanSnapshot(room) {
-  return { code: room.code, seat: 1, state: null, revision: room.revision, duel: true,
+  return { code: room.code, seat: 1, state: null, revision: room.revision, instanceId: roomInstanceId(room), duel: true,
     publicMatch: true, waitingForHost: true, joined: [true, true], picks: [null, null] };
 }
 
@@ -819,7 +826,9 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         if (room.bot) room.nextBotMoveAt = now + 600;
       }
       if (operation === 'actions') {
-        if (body.revision !== room.revision && !canApplyConcurrentCombatAction(room, seat, body)) {
+        const changedInstance = body.instanceId !== undefined && body.instanceId !== roomInstanceId(room);
+        const staleRevision = body.revision !== room.revision && !canApplyConcurrentCombatAction(room, seat, body);
+        if (changedInstance || staleRevision) {
           sendJson(response, 409, { message: 'The room changed. Review the update and try again.', snapshot: snapshot(room, seat) });
           return;
         }
@@ -842,7 +851,7 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         advanceBot(room, now);
       }
       if (request.method === 'GET' && !room.duel) {
-        const etag = `W/"${room.code}:${seat}:${room.revision}"`;
+        const etag = `W/"${room.code}:${seat}:${roomInstanceId(room)}:${room.revision}"`;
         if (request.headers['if-none-match'] === etag) {
           response.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' });
           response.end();

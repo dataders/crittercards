@@ -81,3 +81,47 @@ test('an unchanged conditional poll clears a temporary connection error', { time
   assert.deepEqual(errors, [503]);
   assert.deepEqual(recovered, snapshot);
 });
+
+test('a watching seat adopts the restored revision and ignores a delayed action reply', { timeout: 5000 }, async (t) => {
+  const original = { code: 'ROOM', seat: 1, instanceId: 'original', revision: 13, state };
+  const restored = { ...original, instanceId: 'restored', revision: 11, state: { phase: 'route' } };
+  const oldReply = { ...original, revision: 14, state: { phase: 'camp' } };
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method === 'POST') return pending.promise;
+    return Response.json(reads++ === 0 ? original : restored);
+  });
+  const room = await resumeRoom('ROOM', 'test-seat');
+  const action = room.act({ type: 'draft', ...incomingPick });
+  t.after(() => pending.resolve(Response.json(oldReply)));
+  const updated = new Promise((resolve, reject) => t.after(room.watch(resolve, reject)));
+  assert.deepEqual(await updated, restored);
+  pending.resolve(Response.json(oldReply));
+  await action;
+  assert.equal(room.revision, 11);
+  assert.equal(room.instanceId, 'restored');
+  assert.equal(room.state.phase, 'route');
+});
+
+test('a stale setup action is never retried after switching room instances', async (t) => {
+  const original = {
+    code: 'ROOM', seat: 1, instanceId: 'original', revision: 12, state: null,
+    picks: ['fox', 'hare'], companions: [null, null], deck: null,
+  };
+  const restored = { ...original, instanceId: 'restored', revision: 13 };
+  const actions = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method === 'GET') return Response.json(original);
+    actions.push(JSON.parse(options.body));
+    return actions.length === 1
+      ? Response.json({ message: 'The room changed.', snapshot: restored }, { status: 409 })
+      : Response.json({ ...restored, revision: 14 });
+  });
+  const room = await resumeRoom('ROOM', 'test-seat');
+  const action = { type: 'deck' };
+  await assert.rejects(room.act(action), { status: 409 });
+  assert.deepEqual(actions, [{ revision: 12, instanceId: 'original', action }]);
+  assert.equal(room.instanceId, 'restored');
+  assert.equal(room.revision, 13);
+});

@@ -55,14 +55,6 @@ function connect(data) {
   let subscription;
   let latest = initial;
 
-  async function sendAction(action, revision) {
-    const snapshot = await request(`${path}/actions`, {
-      method: 'POST', token, data: { action, revision },
-    });
-    accept(snapshot);
-    return latest;
-  }
-
   const room = {
     ...initial,
     clockOffset: initial.serverNow === undefined ? 0 : initial.serverNow - Date.now(),
@@ -72,12 +64,17 @@ function connect(data) {
       const seat = before.seat;
       const setupAction = ['select', 'companion', 'deck'].includes(action.type);
       for (let attempt = 0; ; attempt += 1) {
-        const revision = latest.revision;
+        const { revision, instanceId } = latest;
         try {
-          return await sendAction(action, revision);
+          const snapshot = await request(`${path}/actions`, {
+            method: 'POST', token, data: { action, revision, instanceId },
+          });
+          accept(snapshot, instanceId);
+          return latest;
         } catch (error) {
-          if (error.snapshot) accept(error.snapshot);
-          if (attempt >= 2 || error.status !== 409 || !error.snapshot || latest.revision <= revision) throw error;
+          if (error.snapshot) accept(error.snapshot, instanceId);
+          if (attempt >= 2 || error.status !== 409 || !error.snapshot ||
+              latest.instanceId !== instanceId || latest.revision <= revision) throw error;
           // Retry independent choices that still belong to the same screen.
           const sameSetup = setupAction && !before.state && !latest.state &&
             before.picks[seat] === latest.picks[seat] &&
@@ -105,26 +102,30 @@ function connect(data) {
       let etag;
 
       async function poll() {
+        const { instanceId } = latest;
         let result;
         try {
           result = await request(path, { token, poll: true, etag });
         } catch (error) {
           if (stopped) return;
-          if (lastError !== error.message) onError?.(error);
-          lastError = error.message;
-          if (isTerminalRoomError(error)) {
-            stop();
-            return;
+          if (instanceId === latest.instanceId) {
+            if (lastError !== error.message) onError?.(error);
+            lastError = error.message;
+            if (isTerminalRoomError(error)) {
+              stop();
+              return;
+            }
           }
         }
 
         if (stopped) return;
-        if (result) {
+        if (instanceId !== latest.instanceId) etag = undefined;
+        else if (result) {
           etag = result.etag;
           const recovered = Boolean(lastError);
           lastError = undefined;
-          if (result.snapshot) accept(result.snapshot, recovered);
-          else if (recovered) accept(latest, true);
+          if (result.snapshot) accept(result.snapshot, instanceId, recovered);
+          else if (recovered) accept(latest, instanceId, true);
         }
         if (!stopped) timer = setTimeout(poll, pollDelay);
       }
@@ -141,8 +142,12 @@ function connect(data) {
     },
   };
 
-  function accept(snapshot, recovered = false) {
-    if (snapshot.revision > latest.revision) {
+  function accept(snapshot, requestedInstance, recovered = false) {
+    const changedInstance = snapshot.instanceId !== latest.instanceId;
+    // A restored checkpoint may have an earlier revision. A late reply from
+    // an earlier request cannot move the connection back to the old instance.
+    if (changedInstance && (!snapshot.instanceId || requestedInstance !== latest.instanceId)) return;
+    if (changedInstance || snapshot.revision > latest.revision) {
       latest = snapshot;
       Object.assign(room, snapshot);
       if (snapshot.serverNow !== undefined) room.clockOffset = snapshot.serverNow - Date.now();
