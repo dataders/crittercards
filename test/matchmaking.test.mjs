@@ -10,18 +10,21 @@ import { findPublicMatch, recoverRoom, resumeRoom } from '../transport.mjs';
 function createClient() {
   // Exercise the HTTP handler without opening a socket during node --test.
   const [handleRequest] = createGameServer().listeners('request');
-  return async (path, { body, token } = {}) => {
+  return async (path, { body, token, headers = {} } = {}) => {
     const request = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
     request.url = path;
     request.method = body === undefined ? 'GET' : 'POST';
-    request.headers = {};
+    request.headers = { ...headers };
     if (body !== undefined) request.headers['content-type'] = 'application/json';
     if (token) request.headers.authorization = `Bearer ${token}`;
 
     const received = {};
     await handleRequest(request, {
-      writeHead(status) { received.status = status; },
-      end(data) { received.body = JSON.parse(data); },
+      writeHead(status, headers) {
+        received.status = status;
+        received.headers = headers;
+      },
+      end(data) { if (data !== undefined) received.body = JSON.parse(data); },
     });
     return received;
   };
@@ -268,4 +271,33 @@ test('public teammates can pick and confirm their own decks on the same revision
   assert.deepEqual(ready.ready, [true, true]);
   const started = await ready.act({ type: 'start' });
   assert.deepEqual(started.state.players.map(({ deck }) => deck.slice(0, 13)), [hostDeck, guestDeck]);
+});
+
+test('conditional room polls are authenticated and scoped to the seat and revision', async () => {
+  const request = createClient();
+  const { body: host } = await request('/api/rooms', { body: {} });
+  const { body: guest } = await request(`${roomPath(host)}/join`, { body: { critterId: 'hare' } });
+  const response = await readRoom(request, host);
+  const tag = response.headers.ETag;
+  assert.ok(tag, 'host snapshot should have a validator');
+
+  const headers = { 'if-none-match': tag };
+  const unchanged = await request(roomPath(host), { token: host.token, headers });
+  assert.equal(unchanged.status, 304);
+  assert.equal(unchanged.body, undefined);
+  assert.equal(unchanged.headers.ETag, tag);
+
+  const wrongSeat = await request(roomPath(host), { token: guest.token, headers });
+  assert.equal(wrongSeat.status, 200);
+  assert.notEqual(wrongSeat.headers.ETag, tag);
+  assert.equal((await request(roomPath(host), { headers })).status, 403);
+
+  const picked = await request(`${roomPath(host)}/actions`, {
+    token: guest.token, body: { revision: guest.revision, action: { type: 'deck' } },
+  });
+  assert.equal(picked.status, 200);
+  const updated = await request(roomPath(host), { token: host.token, headers });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.revision, picked.body.revision);
+  assert.notEqual(updated.headers.ETag, tag);
 });

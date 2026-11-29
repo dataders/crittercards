@@ -4,10 +4,11 @@ export function isTerminalRoomError(error) {
   return [403, 404, 410].includes(error.status);
 }
 
-async function request(path, { method = 'GET', token, data } = {}) {
+async function request(path, { method = 'GET', token, data, poll = false, etag } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (data !== undefined) headers['Content-Type'] = 'application/json';
+  if (etag) headers['If-None-Match'] = etag;
 
   const response = await fetch(path, {
     method,
@@ -15,6 +16,7 @@ async function request(path, { method = 'GET', token, data } = {}) {
     body: data === undefined ? undefined : JSON.stringify(data),
     signal: AbortSignal.timeout(10000),
   });
+  if (poll && etag && response.status === 304) return { snapshot: null, etag };
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload) {
     const error = new Error(payload?.message ?? 'The room server is unavailable.');
@@ -22,7 +24,7 @@ async function request(path, { method = 'GET', token, data } = {}) {
     error.snapshot = payload?.snapshot;
     throw error;
   }
-  return payload;
+  return poll ? { snapshot: payload, etag: response.headers.get('etag') } : payload;
 }
 
 function roomPath(code) {
@@ -100,11 +102,12 @@ function connect(data) {
       let stopped = false;
       let timer;
       let lastError;
+      let etag;
 
       async function poll() {
-        let snapshot;
+        let result;
         try {
-          snapshot = await request(path, { token });
+          result = await request(path, { token, poll: true, etag });
         } catch (error) {
           if (stopped) return;
           if (lastError !== error.message) onError?.(error);
@@ -116,10 +119,12 @@ function connect(data) {
         }
 
         if (stopped) return;
-        if (snapshot) {
+        if (result) {
+          etag = result.etag;
           const recovered = Boolean(lastError);
           lastError = undefined;
-          accept(snapshot, recovered);
+          if (result.snapshot) accept(result.snapshot, recovered);
+          else if (recovered) accept(latest, true);
         }
         if (!stopped) timer = setTimeout(poll, pollDelay);
       }

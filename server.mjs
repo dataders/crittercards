@@ -841,6 +841,16 @@ export function createGameServer({ leaderboardFile = process.env.CRITTERCARDS_LE
         if (seat === 0 && isWaitingForPublicMatch(room)) room.updatedAt = now;
         advanceBot(room, now);
       }
+      if (request.method === 'GET' && !room.duel) {
+        const etag = `W/"${room.code}:${seat}:${room.revision}"`;
+        if (request.headers['if-none-match'] === etag) {
+          response.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' });
+          response.end();
+          return;
+        }
+        sendJson(response, 200, snapshot(room, seat), { ETag: etag });
+        return;
+      }
       sendJson(response, 200, snapshot(room, seat));
     } catch (error) {
       if (response.destroyed) return;
