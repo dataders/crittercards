@@ -529,7 +529,19 @@ func _render_potions(entries: Array) -> void:
 	for index in entries.size():
 		var potion := Button.new()
 		potion.text = entries[index]
-		potion.custom_minimum_size.y = 54 if compact_layout else 40
+		potion.custom_minimum_size.y = 54 if compact_layout else 43
+		var normal := StyleBoxFlat.new()
+		normal.bg_color = Color("#f3d48c")
+		normal.set_corner_radius_all(8)
+		normal.content_margin_left = 8
+		normal.content_margin_right = 8
+		var hover: StyleBoxFlat = normal.duplicate()
+		hover.bg_color = Color("#ffe5aa")
+		potion.add_theme_stylebox_override("normal", normal)
+		potion.add_theme_stylebox_override("hover", hover)
+		potion.add_theme_stylebox_override("pressed", hover)
+		for color_name in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			potion.add_theme_color_override(color_name, Color("#322207"))
 		potion.pressed.connect(_input_action.bind("potion", index))
 		potion_row.add_child(potion)
 

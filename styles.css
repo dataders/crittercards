@@ -1462,7 +1462,35 @@ body:not([data-battle-area])::before {
 }
 
 .combat-potions { position: relative; }
-.combat-potions > summary { cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; }
+.combat-potions > summary {
+  cursor: pointer;
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  border: 1px solid #e8c36f;
+  background: #f3d48c;
+  color: #322207;
+  font-weight: 750;
+}
+.combat-potions > summary:is(:hover, :focus-visible) { background: #ffe5aa; color: #322207; }
+.potion-alert {
+  position: fixed;
+  inset: max(4.25rem, env(safe-area-inset-top)) .75rem auto;
+  z-index: 30;
+  width: fit-content;
+  max-width: min(28rem, calc(100vw - 1.5rem));
+  margin-inline: auto;
+  padding: .65rem .9rem;
+  border: 1px solid #ffe5aa;
+  border-radius: .65rem;
+  background: #f3d48c;
+  color: #322207;
+  box-shadow: 0 .35rem 1.1rem #0008;
+  font-weight: 750;
+  pointer-events: none;
+}
+.potion-alert:empty { opacity: 0; }
 .combat-potion-list {
   position: absolute;
   inset: auto auto calc(100% + .35rem) 0;
