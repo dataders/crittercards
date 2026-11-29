@@ -20,7 +20,8 @@ try {
        node scripts/dev-box.mjs --list ['campaign=full']
 
 Jump settings: scene (combat, route, boss, merchant, mystery, camp, reward), level, round,
-seed, campaign (short or full), fighter. Defaults: combat, 1, 1, 42, short, fox.
+seed, campaign (short or full), fighter, gold (nonnegative integer, defaults to 0).
+Other defaults: combat, 1, 1, 42, short, fox.
 Practice settings: opponent (exact name or bot), fighter, seed, hp, energy, block.
 Use scene=character to list the selectable starter roster before starting a run.
 Use --list to discover opponents and special levels. Output is JSON.`);
@@ -35,7 +36,7 @@ Use --list to discover opponents and special levels. Output is JSON.`);
     const characterSelection = params.get('scene') === 'character' && !values.list && !practice;
     const allowed = values.list ? ['campaign'] : characterSelection ? ['scene'] : practice
       ? ['opponent', 'fighter', 'seed', 'hp', 'energy', 'block']
-      : ['scene', 'level', 'round', 'seed', 'campaign', 'fighter'];
+      : ['scene', 'level', 'round', 'seed', 'campaign', 'fighter', 'gold'];
     const settings = {};
     for (const [key, value] of params) {
       if (!allowed.includes(key) || value === '' || Object.hasOwn(settings, key)) {
@@ -65,7 +66,7 @@ Use --list to discover opponents and special levels. Output is JSON.`);
         fighters: starterCritterIds.map((id) => ({ id, name: CRITTERS[id].name })),
       }, null, 2));
     } else {
-      for (const key of ['seed', 'level', 'round', 'hp', 'energy', 'block']) {
+      for (const key of ['seed', 'level', 'round', 'hp', 'energy', 'block', 'gold']) {
         if (!Object.hasOwn(settings, key)) continue;
         const value = Number(settings[key]);
         if (!/^\d+$/.test(settings[key]) || !Number.isSafeInteger(value)) {
@@ -82,6 +83,7 @@ Use --list to discover opponents and special levels. Output is JSON.`);
         state = createDevPractice({ ...settings, seed });
       } else {
         const run = createRun([settings.fighter ?? 'fox'], seed, undefined, undefined, { shortCampaign });
+        run.gold = settings.gold ?? run.gold;
         state = jumpDevScene(run, settings);
       }
       if (values.actions !== undefined) {

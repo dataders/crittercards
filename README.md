@@ -89,6 +89,14 @@ The browser Dev Box’s **Character selection** button opens the normal single-p
 node scripts/dev-box.mjs --battle-code opening.txt --actions actions.json
 ```
 
+Set `gold` to a nonnegative integer to fund a fresh campaign jump. Gold defaults to 0. For example, save `[{"player":0,"type":"buyPotion","potionId":"guardBrew"}]` as `shop-actions.json` and run:
+
+```sh
+node scripts/dev-box.mjs 'scene=merchant&level=4&gold=30' --actions shop-actions.json
+```
+
+The resulting state includes Barkskin Brew and 16 remaining gold.
+
 Use `--actions` with either a jump or a battle code. The file contains a JSON array of engine actions, such as `[{"player":0,"type":"endTurn"}]` for a solo battle. For a practice duel, include actions for both seats. Illegal actions report their position in the file and exit with a nonzero status. Node scripts can import the setup functions from `dev-box.mjs` and drive `applyAction` from `game.mjs` directly.
 
 ## Tests
