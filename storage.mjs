@@ -1,4 +1,4 @@
-import { CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, DAILY_LEVELS, HARD_PERKS, LEVEL_PERKS, MERCHANTS, TRAIL, MUTATIONS, parseRecruitKey, POTIONS, POTION_LIMIT, MYSTERY_CARDS, SKIP_FIGHT_ROUTE, trailPosition } from './data.mjs';
+import { CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, DAILY_LEVELS, HARD_PERKS, LEVEL_PERKS, MERCHANTS, TRAIL, MUTATIONS, parseRecruitKey, POTIONS, POTION_LIMIT, MYSTERY_CARDS, SKIP_FIGHT_ROUTE, campaignActEncounters, trailPosition } from './data.mjs';
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -29,7 +29,7 @@ const backupSchema = {
     isRecord(value.runs) && Object.values(value.runs).every(isCount),
   cards: (value) => isList(value, isCard),
   soloProgress: (value) => isRecord(value) && isCount(value.bestLevel) && isCount(value.bestTrials),
-  dailyBest: (value) => isRecord(value) && isCount(value.levels) && value.levels <= DAILY_LEVELS &&
+  dailyBest: (value) => isRecord(value) && isCount(value.levels) &&
     typeof value.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.date),
   favorites: (value) => isRecord(value) && isList(value.fighters, isCritter) &&
     isRecord(value.skins) && Object.entries(value.skins).every(([id, skin]) => isCritter(id) && isMutation(skin)),
@@ -45,7 +45,9 @@ export function parseSaveBackup(source) {
       !Object.entries(backupSchema).every(([key, valid]) => backup.data[key] === null || valid(backup.data[key]))) {
     throw new Error('This Crittercards backup is incomplete or invalid.');
   }
-  return Object.fromEntries(Object.keys(backupSchema).map((key) => [key, backup.data[key]]));
+  const data = Object.fromEntries(Object.keys(backupSchema).map((key) => [key, backup.data[key]]));
+  if (data.dailyBest && data.dailyBest.levels > DAILY_LEVELS) data.dailyBest.levels = DAILY_LEVELS;
+  return data;
 }
 
 export function restoreSaveBackup(storage, keys, data) {
@@ -150,8 +152,9 @@ export function validateSavedRun(saved) {
   const { state } = saved;
   const { phase, encounter, players, enemies, path } = state;
   if (state.practiceBot || state.duel) {
-    return state.practiceBot === true && state.duel === true && phase === 'combat' && encounter === 0 && isCount(state.seed) &&
-      typeof state.runId === 'string' && [0, 1].includes(state.activePlayer) &&
+    return state.practiceBot === true && state.duel === true && encounter === 0 && isCount(state.seed) &&
+      (phase === 'duelFlip' ? state.round === 1 && isCount(state.startsAt) :
+        phase === 'combat' && [0, 1].includes(state.activePlayer)) && typeof state.runId === 'string' &&
       [0, 1].includes(state.firstSeat) && isCount(state.round) && state.round > 0 &&
       Array.isArray(players) && players.length === 2 && players.every(validPlayer) &&
       players.every((player) => player.hp > 0 && (player.practiceOpening === undefined ||
@@ -187,8 +190,10 @@ export function validateSavedRun(saved) {
       (mystery.kind === 'card' ? !MYSTERY_CARDS.includes(mystery.id) :
         mystery.kind === 'potion' ? !isPotion(mystery.id) :
           mystery.kind !== 'mutation' || !parseRecruitKey(mystery.id)?.mutation))) return false;
-  if (!Array.isArray(path) || path.length !== encounter + Number(inEncounter) ||
-      !path.every((id, level) => id === SKIP_FIGHT_ROUTE ? level < encounter && !trailPosition(level).bossLevel &&
+  const onTrail = (level) => campaignActEncounters(trailPosition(level).actIndex, state.shortCampaign).includes(level);
+  if ((state.shortCampaign !== undefined && (state.shortCampaign !== true || state.daily || !onTrail(encounter))) ||
+      !Array.isArray(path) || path.length !== encounter + Number(inEncounter) ||
+      !path.every((id, level) => !onTrail(level) ? id === null : id === SKIP_FIGHT_ROUTE ? level < encounter && !trailPosition(level).bossLevel &&
         (state.visitedShops.includes(level) || state.visitedCamps?.includes(level)) :
         TRAIL[level].some((route) => route.id === id)) ||
       !isList(enemies, (enemy) => validEnemy(enemy, players.length)) ||

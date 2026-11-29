@@ -462,7 +462,7 @@ function takeAction(room, seat, action) {
   if (room.duel) {
     startDuel(room);
   } else {
-    room.state = createRun([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, { simultaneous: true });
+    room.state = createRun([...room.picks], randomBytes(4).readUInt32LE(), room.decks, room.companions, { simultaneous: true, shortCampaign: true });
   }
 }
 

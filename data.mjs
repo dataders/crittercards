@@ -657,11 +657,34 @@ const HARD_LEVELS = new Set([2, 5, 9, 13, 17, 19]);
 
 export const LEVELS_PER_ACT = 20;
 export const DAILY_LEVELS = LEVELS_PER_ACT;
+export const CAMPAIGN_LEVELS_PER_ACT = 10;
+
+// Retain encounter IDs for old saves, room recovery, and Daily Challenge replays.
+const shortActEncounters = [0, 1, 2, 3, 4, 5, 6, 7, 8, LEVELS_PER_ACT - 1];
+
+export function campaignActEncounters(actIndex, shortCampaign) {
+  const first = actIndex * LEVELS_PER_ACT;
+  const offsets = shortCampaign ? shortActEncounters : Array.from({ length: LEVELS_PER_ACT }, (_, index) => index);
+  return offsets.map((offset) => first + offset);
+}
+
+export function campaignPosition(encounter, shortCampaign) {
+  const position = trailPosition(encounter);
+  if (!shortCampaign) return position;
+  return { ...position, level: shortActEncounters.indexOf(position.level - 1) + 1 };
+}
+
+export function campaignBattleTitle(state, title) {
+  if (!state.shortCampaign) return title;
+  const { level } = campaignPosition(state.encounter, true);
+  return title.replace(/^Level \d+(?= ·)/, 'Level ' + level);
+}
 export const ACTS = [
   { name: 'The Hollow Trail', boss: 'The Ash Regent' },
   { name: 'The Drowned Canopy', boss: 'The Mire Matron' },
   { name: 'The Thorn Court', boss: 'The Thorn Sovereign' },
 ];
+export const CAMPAIGN_LEVELS = ACTS.length * CAMPAIGN_LEVELS_PER_ACT;
 
 export function trailPosition(encounter) {
   const actIndex = Math.floor(encounter / LEVELS_PER_ACT);
@@ -995,12 +1018,12 @@ export const CAMP_HEAL_PERCENT = 40;
 
 export const CAMPS = ACTS.flatMap((_, index) => [2, 6, 10, 14, 18].map((level) => index * LEVELS_PER_ACT + level));
 
-export function isEliteRoute(route) {
-  return ['Hard', 'Boss', 'Hard boss'].includes(route.difficulty);
-}
-
 export function hasMysteryRoute(encounter) {
   return encounter >= 0 && encounter < TRAIL.length && !CAMPS.includes(encounter);
+}
+
+export function isEliteRoute(route) {
+  return ['Hard', 'Boss', 'Hard boss'].includes(route.difficulty);
 }
 
 export const SKIP_FIGHT_ROUTE = 'skip-fight';

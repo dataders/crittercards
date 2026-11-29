@@ -1,5 +1,5 @@
 import { ACTS, CARDS, CRITTERS, COMPANION_ABILITIES, FLOODGATE_RECOIL_PERCENT, FRAIL_BLOCK_LOSS, HARD_PERKS, LEVELS_PER_ACT, TRAIL, TYPES, briarHealer, canAffordCard, canTakeTurn, freeMoveAnimal, getCardDescription, getCompanionDescription, getEncounter, levelXp, LEVEL_UP_XP, matchup, previewRoundDamage, trailPosition } from './game.mjs';
-import { COMBAT_TERMS, MUTATIONS, POTIONS, POTION_LIMIT } from './data.mjs';
+import { CAMPAIGN_LEVELS_PER_ACT, campaignBattleTitle, campaignPosition, COMBAT_TERMS, MUTATIONS, POTIONS, POTION_LIMIT } from './data.mjs';
 
 export const playerName = (seat) => `Player ${seat + 1}`;
 export const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -168,16 +168,17 @@ function enemyCard(enemy, index, state, seat) {
   </button>${rivalIntent(enemy, index, state)}${alive ? effects(enemy, `rival-${index}`, 'rival-effects') : ''}</div>`;
 }
 
-export function trailLocation(encounter) {
-  const { actIndex, level } = trailPosition(encounter);
+export function trailLocation(encounter, shortCampaign) {
+  const { actIndex, level } = campaignPosition(encounter, shortCampaign);
   return `Act ${actIndex + 1} · Level ${level} of ${LEVELS_PER_ACT}`;
 }
 
 export function progress(state) {
-  const { actIndex, level } = trailPosition(state.encounter);
+  const { actIndex, level } = campaignPosition(state.encounter, state.shortCampaign);
+  const actLength = state.shortCampaign ? CAMPAIGN_LEVELS_PER_ACT : LEVELS_PER_ACT;
   if (state.daily) return `<p class="progress-track" aria-label="Daily challenge progress">Level ${level} / ${LEVELS_PER_ACT}</p>`;
   return `<ol class="progress-track" aria-label="Campaign progress">${ACTS.map((_, index) =>
-    `<li class="${index < actIndex ? 'is-complete' : ''}" ${index === actIndex ? 'aria-current="step"' : ''}>Act ${index + 1}${index < actIndex ? ' · Cleared' : index === actIndex ? ` · ${level}/${LEVELS_PER_ACT}` : ''}</li>`).join('')}</ol>`;
+    `<li class="${index < actIndex ? 'is-complete' : ''}" ${index === actIndex ? 'aria-current="step"' : ''}>Act ${index + 1}${index < actIndex ? ' · Cleared' : index === actIndex ? ` · ${level}/${actLength}` : ''}</li>`).join('')}</ol>`;
 }
 
 export function purse(state) {
@@ -323,7 +324,7 @@ export function combat(state, { room, pending, newCards, skinFor = () => null })
   const party = state.duel ? [player] : state.players;
   return `<div class="combat-screen${state.enemies.length >= 3 ? ' has-crowded-rivals' : ''}" data-turn="${combatTurn(state, seat)}">
     <header class="fight-heading">
-      <div><p class="eyebrow">${state.duel ? '1v1' : `Act ${trailPosition(state.encounter).actIndex + 1}`} · Round ${state.round}</p><h1>${state.duel ? 'Duel' : escape(entry.name)}</h1></div>
+      <div><p class="eyebrow">${state.duel ? '1v1' : `Act ${trailPosition(state.encounter).actIndex + 1}`} · Round ${state.round}</p><h1>${state.duel ? 'Duel' : escape(campaignBattleTitle(state, entry.name))}</h1></div>
       <details class="combat-info" data-view-state="combat-info"><summary class="button button-ghost">Battle info</summary>
         <div class="combat-info-panel">
           ${state.duel ? '' : progress(state) + purse(state)}

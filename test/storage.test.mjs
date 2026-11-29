@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { applyAction, createRun, MERCHANTS, TRAIL } from '../game.mjs';
-import { SKIP_FIGHT_ROUTE } from '../data.mjs';
+import { advanceDuelFlip, applyAction, createDuel, createRun, MERCHANTS, TRAIL } from '../game.mjs';
+import { DAILY_LEVELS, SKIP_FIGHT_ROUTE } from '../data.mjs';
 import { advanceSoloRewardSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, restoreSaveBackup, saveKey, savedRunStatus, validateSavedRun, writeStorage } from '../storage.mjs';
 
 const saved = (state) => JSON.parse(JSON.stringify({ version: 1, state }));
@@ -16,6 +16,8 @@ test('portable backups preserve saves and skins and reject invalid imports befor
   };
   const backup = { format: 'crittercards-save', version: 1, data };
   assert.deepEqual(parseSaveBackup(JSON.stringify(backup)), data);
+  const legacy = { ...backup, data: { ...data, dailyBest: { ...data.dailyBest, levels: 45 } } };
+  assert.deepEqual(parseSaveBackup(JSON.stringify(legacy)).dailyBest, { ...data.dailyBest, levels: DAILY_LEVELS });
   assert.throws(() => parseSaveBackup(JSON.stringify({ ...backup, data: { ...data, collection: ['unknown'] } })), /invalid/);
   const records = new Map();
   const storage = {
@@ -28,6 +30,18 @@ test('portable backups preserve saves and skins and reject invalid imports befor
   assert.deepEqual(JSON.parse(records.get('mutations')), data.mutations);
   assert.deepEqual(JSON.parse(records.get('save')), data.save);
   assert.deepEqual(JSON.parse(records.get('dailyBest')), data.dailyBest);
+});
+
+test('a bot practice checkpoint resumes during or after the coin flip', () => {
+  const duel = createDuel(['fox', 'hare'], 7, undefined, undefined, 1000);
+  assert.equal(validateSavedRun(saved(duel)), false);
+  const opening = saved({ ...duel, practiceBot: true });
+  assert.ok(validateSavedRun(opening));
+  assert.equal(validateSavedRun(saved({ ...opening.state, startsAt: undefined })), false);
+  const combat = advanceDuelFlip(opening.state, 6000);
+  assert.equal(combat.activePlayer, 1);
+  assert.equal(combat.players[0].block, 10);
+  assert.ok(validateSavedRun(saved(combat)));
 });
 
 test('classic checkpoints and Godot autosaves can coexist and are validated separately', () => {

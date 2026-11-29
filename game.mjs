@@ -2,7 +2,7 @@ import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, matchup, FRAIL_BLOCK_LOSS, POTIONS, POTION_LIMIT, potionPrice, BUILD_PATHS, isEliteRoute, CAMP_HEAL_PERCENT,
   MUTATIONS, MUTATION_SLOTS, mutationForSlot, recruitKey, MYSTERY_CARDS,
   COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition, DAILY_LEVELS,
-  FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, hasMysteryRoute, SKIP_FIGHT_ROUTE,
+  FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, hasMysteryRoute, campaignActEncounters, SKIP_FIGHT_ROUTE,
   rivalHealth, briarHealer, BASE_CARDS, BASIC_CARDS, ENERGY_CARDS, STARTER_DECK, STARTING_DECK_SIZE, MIN_STARTING_ONE_COST, MAX_STARTING_COPIES,
   MIN_RUN_DECK_SIZE, CARD_UNLOCKS, MARK_DAMAGE, describeCard, deckLibrary, startingLibraryFor,
 } from './data.mjs';
@@ -259,7 +259,10 @@ export function jumpDevBattle(previous, level, round, { scene = 'combat', enemy 
   const state = structuredClone(previous ?? createRun(['fox']));
   const encounter = level - 1;
   state.encounter = encounter;
-  state.path = Array.from({ length: encounter }, (_, index) => state.path[index] ?? 'steady');
+  const stages = campaignActEncounters(trailPosition(encounter).actIndex, state.shortCampaign);
+  if (!stages.includes(encounter)) throw new Error('Choose a level on the current campaign trail.');
+  state.path = Array.from({ length: encounter }, (_, index) =>
+    campaignActEncounters(trailPosition(index).actIndex, state.shortCampaign).includes(index) ? state.path[index] ?? 'steady' : null);
   delete state.mysteryReward;
   delete state.practiceEnemy;
   delete state.duel;
@@ -285,7 +288,7 @@ export function jumpDevBattle(previous, level, round, { scene = 'combat', enemy 
   return state;
 }
 
-export function createRun(critterIds, seed = Date.now(), startingDecks, companions, { simultaneous = false } = {}) {
+export function createRun(critterIds, seed = Date.now(), startingDecks, companions, { simultaneous = false, shortCampaign = false } = {}) {
   if (!Array.isArray(critterIds) || ![1, 2].includes(critterIds.length) ||
       [...critterIds].some((id) => typeof id !== 'string' || !Object.hasOwn(CRITTERS, id))) {
     throw new Error('Choose a critter for each player.');
@@ -326,6 +329,7 @@ export function createRun(critterIds, seed = Date.now(), startingDecks, companio
   });
   return {
     runId: String(seed), seed: seed >>> 0, phase: 'route', encounter: 0, players,
+    ...(shortCampaign ? { shortCampaign: true } : {}),
     ...(simultaneous && players.length === 2 ? { simultaneous: true } : {}),
     enemies: [], path: [], gold: 0, visitedShops: [], visitedCamps: [], campChoices: [], soldCards: [], log: [],
   };
@@ -671,8 +675,11 @@ function resolveCardEffect(state, player, card, target, attackerId, reportDamage
       log(state, `${critterName(player)} springs a Briar Ambush.`);
     }
     const stolen = Math.min(enemy.block, card.stealBlock ?? 0);
-    enemy.block -= stolen;
-    gainBlock(player, stolen);
+    if (stolen) {
+      enemy.block -= stolen;
+      const gained = gainBlock(player, stolen);
+      log(state, `${critterName(player)} steals ${stolen} Block from ${enemy.name}${gained < stolen ? `, keeping ${gained} due to Frail` : ''}.`);
+    }
     enemy.marked = false;
     const multiplier = matchup(CRITTERS[attackerId].type, CRITTERS[enemy.animal].type);
     const typed = typedDamage(damage, CRITTERS[attackerId].type, CRITTERS[enemy.animal].type);
@@ -1024,10 +1031,17 @@ function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang',
       for (const member of state.players) member.hp = member.maxHp;
       log(state, 'The pack recovers to full health before entering the next act.');
     }
-    state.encounter += 1;
+    advanceCampaignLevel(state);
     state.enemies = [];
     state.phase = 'route';
   }
+}
+
+function advanceCampaignLevel(state) {
+  const stages = campaignActEncounters(trailPosition(state.encounter).actIndex, state.shortCampaign);
+  const next = stages[stages.indexOf(state.encounter) + 1] ?? state.encounter + 1;
+  while (state.path.length < next) state.path.push(null);
+  state.encounter = next;
 }
 
 function revealMystery(state) {
@@ -1093,7 +1107,7 @@ function chooseRoute(state, { player, routeId }) {
     if (player !== 0) throw new Error('Player 1 chooses the route.');
     if (!canSkipFight(state)) throw new Error('Visit a merchant or finish resting at camp before continuing without a fight.');
     state.path[state.encounter] = routeId;
-    state.encounter += 1;
+    advanceCampaignLevel(state);
     state.phase = 'route';
     log(state, 'The pack moves on without fighting.');
     return;

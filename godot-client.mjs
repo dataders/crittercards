@@ -5,7 +5,7 @@ import {
 import {
   ACTS, CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, HARD_PERKS, MERCHANTS, MUTATIONS, POTIONS, TRAIL,
   getEncounter, hardPerkOptions, levelPerkChoices, parseRecruitKey, potionPrice, POTION_LIMIT, LEVELS_PER_ACT,
-  meetsRecruitmentRequirement, mutationAnimals as mutationRoster, recruitKey, trailPosition, SKIP_FIGHT_ROUTE,
+  meetsRecruitmentRequirement, mutationAnimals as mutationRoster, recruitKey, trailPosition, SKIP_FIGHT_ROUTE, campaignPosition, campaignBattleTitle, hasMysteryRoute,
 } from './data.mjs';
 import { readStorage, writeStorage } from './storage.mjs';
 import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, recoverRoom, resumeRoom } from './transport.mjs';
@@ -221,7 +221,7 @@ function saveCollection(next) {
   const previous = progress.runs[key] ?? 0;
   if (completed > previous) {
     for (let level = previous; level < completed; level += 1) {
-      if (['mystery', SKIP_FIGHT_ROUTE].includes(next.path[level])) continue;
+      if ([null, 'mystery', SKIP_FIGHT_ROUTE].includes(next.path[level])) continue;
       progress.wins += 1;
       if (trailPosition(level).bossLevel) progress.clears += 1;
     }
@@ -332,8 +332,8 @@ function render() {
         controls.querySelector('[data-action="retry"]').focus();
       }
     } else if (phase === 'route') {
-      const { actIndex, level, bossLevel } = trailPosition(next.encounter);
-      const routes = TRAIL[next.encounter].filter(({ id }) => id !== 'mystery-ambush');
+      const { actIndex, level, bossLevel } = campaignPosition(next.encounter, next.shortCampaign);
+      const routes = TRAIL[next.encounter].filter(({ id }) => id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(next.encounter)));
       controls.innerHTML = `<h1>${escape(ACTS[actIndex].name)} · Level ${level}</h1>
         <p>${bossLevel ? 'A Mystery reward comes before the required boss fight.' : 'A Mystery reward skips this fight.'}</p>
         <div class="choices">${routes.map((route) => button(route.id === 'mystery' ? '? Mystery · 50% reward' :
@@ -436,7 +436,7 @@ function combatModel() {
       enabled: enabled && canAffordCard(rule, player.energy), selected: selection === index };
   };
   return {
-    active: true, enabled, targeting: selection !== null, round: next.round, title: getEncounter(next).name,
+    active: true, enabled, targeting: selection !== null, round: next.round, title: campaignBattleTitle(next, getEncounter(next).name),
     player: { name: name(player.critterId), animal: player.critterId, hp: player.hp, maxHp: player.maxHp, block: player.block, skin },
     energy: player.energy, draw: player.drawPile.length,
     hand: player.hand.map(card), discard: player.discardPile.map(card),
@@ -579,7 +579,7 @@ controls.addEventListener('click', (event) => {
   if (action === 'deck' || action === 'start') return act({ type: action });
   if (action === 'solo') return run(() => {
     const pick = character();
-    solo = createRun([pick], Date.now(), undefined, [companion(pick)]);
+    solo = createRun([pick], Date.now(), undefined, [companion(pick)], { shortCampaign: true });
     writeStorage(localStorage, soloKey, solo);
   });
   if (action === 'resume-solo') return run(() => { solo = readStorage(localStorage, soloKey, null); });
