@@ -13,7 +13,7 @@ import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
 import { createAudioController } from './audio.mjs';
 import { buildCombatUI, buildRunUI, damageForecast } from './godot-models.mjs';
-import { advanceSoloRewardSave, backupLimit, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
+import { advanceSoloRewardSave, backupLimit, discardManualSave, godotSoloSaveKey, godotSoloSaveStatus, parseSaveBackup, readStorage, restoreSaveBackup, savedRewardChoices, savedRunStatus, saveKey, validateSavedRun, writeStorage } from './storage.mjs';
 import { actionCard, art, battleCardViews, button, cardReveal, combat, combatSeat, combatTurn, energyBadge, escape, intentLabel, levelMeter, playerName, portraitAsset, potionAcquisitions, progress, purse, regularLevelProgress, titleScreen, trailLocation } from './views.mjs';
 import { captureViewState, restoreViewState, setupSelect } from './view-state.mjs';
 import { createFriendProfile, createRoom, dailyLeaderboard, findPublicMatch, friendProfile, isTerminalRoomError, joinRoom, resumeRoom, recoverRoom, roomInvite } from './transport.mjs';
@@ -668,7 +668,7 @@ function lobby() {
   </div>`;
   if (!showingSetup) return titleScreen({
     savedGame: [
-      saved ? button('Continue saved game', 'continue', { style: 'primary' }) :
+      saved ? `<div class="save-controls">${button('Continue saved game', 'continue', { style: 'primary' })}${button('Discard manual save', 'discard-manual-save', { style: 'ghost' })}</div>` :
         corrupt ? `<div class="save-panel"><p>This saved game could not be loaded.</p>${button('Clear saved game', 'clear-save')}</div>` : '',
       autosave.saved ? button('Continue Godot autosave', 'continue-autosave', { style: saved ? 'secondary' : 'primary' }) :
         autosave.corrupt ? `<div class="save-panel"><p>This Godot autosave could not be loaded.</p>${button('Clear Godot autosave', 'clear-autosave')}</div>` : '',
@@ -1700,7 +1700,8 @@ function render() {
     ? `<div class="save-controls">${button('Save game', 'save', { disabled: ui.pending })}<span class="muted">Saved in this browser${ui.room ? ' · resumes on one screen' : ''}</span></div>` : '';
   const browserControls = canUseGodot ? button(primaryGodot ? 'Use browser game controls' : 'Use Godot game controls', 'toggle-godot-controls', { style: 'ghost' }) : '';
   const retryGodot = canUseGodot && godotLoadFailed ? button('Retry Godot', 'retry-godot') : '';
-  const nextToolsMarkup = saveControl + (state ? recoveryControls(ui.room) : '') + browserControls + retryGodot;
+  const discardSave = state && savedRunStatus(localStorage).saved ? button('Discard manual save', 'discard-manual-save', { style: 'ghost', disabled: ui.pending }) : '';
+  const nextToolsMarkup = saveControl + discardSave + (state ? recoveryControls(ui.room) : '') + browserControls + retryGodot;
   if (nextToolsMarkup !== runToolsMarkup) {
     runTools.innerHTML = nextToolsMarkup;
     runToolsMarkup = nextToolsMarkup;
@@ -2455,6 +2456,23 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'mutation-index') { equipRarestStatus.textContent = ''; renderMutationIndex(); mutationIndex.showModal(); return; }
+  if (action === 'discard-manual-save') {
+    if (ui.pending) return;
+    const result = discardManualSave(localStorage, () =>
+      confirm('Discard the manual save stored in this browser? The current run and Godot autosave will be kept.'));
+    if (result === 'cancelled') return;
+    ui.error = result === 'failed' ? 'Could not discard the manual save in this browser.' : '';
+    ui.notice = result === 'discarded' ? 'Manual save discarded.' :
+      result === 'changed' ? 'The manual save changed in another tab. Review it and try again.' : '';
+    const menu = control.closest('.game-menu');
+    render();
+    if (result === 'discarded' || result === 'unavailable') {
+      const next = menu?.querySelector('summary') ?? game.querySelector('[data-do="continue-autosave"], [data-do="solo"]');
+      if (menu) menu.open = false;
+      next?.focus({ preventScroll: true });
+    }
+    return;
+  }
   ui.error = '';
   ui.notice = '';
   if (action === 'copy-recovery' && ui.room?.seat === 0) {
