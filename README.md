@@ -66,7 +66,7 @@ Optional camps appear at levels 3, 7, 11, 15, and 19 of each act. Each familiar 
 
 Room state lives in one server process and expires after six hours of inactivity. Where room recovery is enabled, Player 1 can save a **Private room recovery code** from the menu after the latest move. If the server restarts, Player 1 can use **Restore with a private recovery code** from the reconnect screen. Player 2 can keep the original tab open and choose **Retry connection** after the host restores. Keep the recovery code private. Collection progress stays in its original browser.
 
-Use **Save game** during a run and **Continue saved game** on the opening screen to resume on the same browser. One manual save is kept, and saving again replaces it. A saved room game resumes as shared-screen play, with both players controlled on that browser.
+Use **Save game** during a run and **Continue saved game** on the opening screen to resume on the same browser. One manual save is kept, and saving again replaces it. A purchase, deck removal, camp choice, or reward confirmed from that checkpoint updates it. A saved room game resumes as shared-screen play, with both players controlled on that browser.
 
 ## Headless Dev Box
 

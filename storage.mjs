@@ -246,15 +246,23 @@ export function savedRewardChoices(saved) {
   };
 }
 
-export function advanceSoloRewardSave(storage, previous, next, origin) {
-  if (previous.phase !== 'reward' || !['route', 'victory'].includes(next.phase)) return true;
+export function advanceManualDecisionSave(storage, previous, next, origin) {
+  if (!['shop', 'camp', 'reward'].includes(previous.phase)) return true;
   const { saved } = savedRunStatus(storage);
-  if (saved?.state.phase !== 'reward' || saved.state.runId !== previous.runId || saved.state.seed !== previous.seed ||
-      saved.state.encounter !== previous.encounter || saved.state.players.length !== 1 ||
-      (saved.origin ?? 'local') !== origin) return true;
+  // Change only the checkpoint this decision was made from. Another tab or
+  // another run may have saved a different state in the meantime.
+  if (!saved || (saved.origin ?? 'local') !== origin ||
+      JSON.stringify(saved.state) !== JSON.stringify(previous)) return true;
   if (next.phase === 'victory') return writeStorage(storage, saveKey, null);
+  if (previous.phase !== 'reward') return writeStorage(storage, saveKey, { ...saved, state: next });
+  const choices = savedRewardChoices(saved);
+  for (const values of Object.values(choices)) {
+    for (const seat of [0, 1]) {
+      if (next.phase !== 'reward' || next.rewardPicks[seat]) values[seat] = null;
+    }
+  }
   return writeStorage(storage, saveKey, {
-    ...saved, state: next, perks: [null, null], hardPerks: [null, null], drafts: [null, null],
-    ...(saved.recruitSelections ? { recruitSelections: [null, null] } : {}),
+    ...saved, state: next, perks: choices.perks, hardPerks: choices.hardPerks, drafts: choices.drafts,
+    ...(saved.recruitSelections ? { recruitSelections: choices.recruitSelections } : {}),
   });
 }
