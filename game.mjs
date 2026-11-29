@@ -267,11 +267,11 @@ export function jumpDevBattle(previous, level, round, { scene = 'combat', enemy 
   if (state.players.every(({ hp }) => hp <= 0)) {
     for (const player of state.players) player.hp = player.maxHp;
   }
-  if (scene === 'merchant' || scene === 'camp') {
+  if (['merchant', 'camp', 'mystery'].includes(scene)) {
     state.phase = 'route';
     state.enemies = [];
     if (scene === 'merchant') state.visitedShops = state.visitedShops.filter((index) => index !== encounter);
-    else state.visitedCamps = (state.visitedCamps ?? []).filter((index) => index !== encounter);
+    if (scene === 'camp') state.visitedCamps = (state.visitedCamps ?? []).filter((index) => index !== encounter);
     chooseRoute(state, { player: 0, routeId: scene });
     return state;
   }
