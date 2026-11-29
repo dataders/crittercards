@@ -8,7 +8,7 @@ func _get_drag_data(_at: Vector2) -> Variant:
 	if not allow_drag.call(card):
 		return null
 	var preview := Label.new()
-	preview.text = card.card_name
+	preview.text = "%s  %s" % [card.card_info.cost, card.card_name]
 	preview.add_theme_color_override("font_color", Color("#fff0d4"))
 	var backdrop := StyleBoxFlat.new()
 	backdrop.bg_color = Color("#172a21")
@@ -19,4 +19,4 @@ func _get_drag_data(_at: Vector2) -> Variant:
 	backdrop.content_margin_bottom = 5
 	preview.add_theme_stylebox_override("normal", backdrop)
 	set_drag_preview(preview)
-	return card
+	return {"card": card, "info": card.card_info}

@@ -50,7 +50,12 @@ export function createCombatInput(game, playCombatMove, estimateMove) {
   }
 
   function combatDropTarget(drag, x, y) {
-    return document.elementFromPoint(x, y)?.closest(drag.targeted ? livingRival : '[data-block-drop]');
+    const underPointer = document.elementFromPoint(x, y);
+    if (drag.shop) {
+      const button = underPointer?.closest('[data-do="buy"]:not(:disabled)');
+      return button?.closest('.shop-item') === drag.source.closest('.shop-item') ? button : null;
+    }
+    return underPointer?.closest(drag.targeted ? livingRival : '[data-block-drop]');
   }
 
   function clearAttackDrag() {
@@ -61,7 +66,7 @@ export function createCombatInput(game, playCombatMove, estimateMove) {
     preview?.remove();
     dropTarget?.classList.remove('is-drop-target');
     source.classList.remove('is-aiming');
-    game.classList.remove('is-drag-aiming', 'is-drag-blocking');
+    game.classList.remove('is-drag-aiming', 'is-drag-blocking', 'is-drag-shopping');
     showMatchups(aimedMove);
     if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
   }
@@ -69,8 +74,8 @@ export function createCombatInput(game, playCombatMove, estimateMove) {
   function drawAttackDrag() {
     const drag = attackDrag;
     const { scrollPane } = drag;
-    const { top, bottom, height } = scrollPane.getBoundingClientRect();
-    if (drag.targeted && drag.y >= top && drag.y <= bottom) {
+    const { top, bottom, height } = scrollPane?.getBoundingClientRect() ?? {};
+    if (!drag.shop && drag.y >= top && drag.y <= bottom) {
       const edge = Math.min(48, height / 4);
       const scrollDistance = Math.min(0, drag.y - top - edge) + Math.max(0, drag.y - bottom + edge);
       if (scrollDistance) scrollPane.scrollTop += Math.sign(scrollDistance) * Math.min(14, Math.abs(scrollDistance) / 3);
@@ -99,13 +104,18 @@ export function createCombatInput(game, playCombatMove, estimateMove) {
     event.stopImmediatePropagation();
   }, true);
 
+  game.addEventListener('dragstart', (event) => {
+    if (attackDrag) event.preventDefault();
+  });
+
   game.addEventListener('pointerdown', (event) => {
-    const source = event.target.closest(':is([data-aim], [data-block-drag]):not(:disabled)');
+    const source = event.target.closest(':is([data-aim], [data-block-drag], [data-shop-drag]):not(:disabled)');
     if (!source || !event.isPrimary || event.button !== 0 || attackDrag) return;
     const { pointerId, clientX: x, clientY: y } = event;
     const stage = source.closest('.game-stage');
     const scrollPane = getComputedStyle(stage).overflowY === 'auto' ? stage : game.querySelector('.arena-scroll');
-    attackDrag = { source, scrollPane, targeted: source.hasAttribute('data-aim'), pointerId, startX: x, startY: y, x, y };
+    attackDrag = { source, scrollPane, targeted: source.hasAttribute('data-aim'), shop: source.hasAttribute('data-shop-drag'), pointerId, startX: x, startY: y, x, y };
+    if (attackDrag.shop) event.preventDefault();
     source.setPointerCapture(pointerId);
   });
 
@@ -120,10 +130,12 @@ export function createCombatInput(game, playCombatMove, estimateMove) {
     drag.preview = document.createElement('div');
     drag.preview.className = 'attack-preview';
     drag.preview.setAttribute('aria-hidden', 'true');
-    drag.preview.textContent = drag.source.dataset.aim ?? drag.source.dataset.blockDrag;
+    const content = drag.source.querySelectorAll('.card-cost, .card-title, .shop-card-face h2');
+    for (const element of content) drag.preview.append(element.cloneNode(true));
+    if (!content.length) drag.preview.textContent = drag.source.dataset.aim ?? drag.source.dataset.blockDrag;
     document.body.append(drag.preview);
     drag.source.classList.add('is-aiming');
-    game.classList.add(drag.targeted ? 'is-drag-aiming' : 'is-drag-blocking');
+    game.classList.add(drag.shop ? 'is-drag-shopping' : drag.targeted ? 'is-drag-aiming' : 'is-drag-blocking');
     if (drag.targeted) showMatchups(drag.source);
     drawAttackDrag();
   });
@@ -133,7 +145,11 @@ export function createCombatInput(game, playCombatMove, estimateMove) {
     if (drag?.pointerId !== event.pointerId) return;
     const target = drag.preview && combatDropTarget(drag, event.clientX, event.clientY);
     clearAttackDrag();
-    if (target) playCombatMove(drag.source, drag.targeted ? Number(target.dataset.index) : undefined);
+    if (!target && drag.preview && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      drag.source.animate([{ opacity: 0.7 }, { opacity: 1 }], { duration: 150 });
+    }
+    if (target && drag.shop) target.click();
+    else if (target) playCombatMove(drag.source, drag.targeted ? Number(target.dataset.index) : undefined);
   });
 
   window.addEventListener('pointercancel', (event) => {
@@ -184,7 +200,7 @@ export function createEffectHelp(game, tooltip) {
   let active;
   let pinned;
   let closing;
-  const helpButton = (node) => node?.closest?.(helpControl);
+  const helpButton = (node) => node?.closest?.(`${helpControl}, [data-card-help]`);
 
   function close() {
     clearTimeout(closing);
@@ -196,7 +212,8 @@ export function createEffectHelp(game, tooltip) {
     clearTimeout(closing);
     active = button;
     tooltip.classList.toggle('is-rule-help', button.hasAttribute('data-rule'));
-    tooltip.textContent = document.getElementById(button.getAttribute('aria-describedby')).textContent;
+    tooltip.textContent = button.dataset.cardHelp ??
+      document.getElementById(button.getAttribute('aria-describedby')).textContent;
     tooltip.hidden = false;
     const anchor = button.getBoundingClientRect();
     const { width, height } = tooltip.getBoundingClientRect();
@@ -214,25 +231,31 @@ export function createEffectHelp(game, tooltip) {
 
   game.addEventListener('pointerover', (event) => {
     const button = helpButton(event.target);
-    if (event.pointerType === 'mouse' && button && !pinned) show(button);
+    if (event.pointerType === 'mouse' && event.buttons === 0 && button && !pinned) show(button);
   });
   game.addEventListener('pointerout', (event) => {
     const button = helpButton(event.target);
     if (button === active && button && !button.contains(event.relatedTarget) &&
         document.activeElement !== button) scheduleClose();
   });
+  game.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('[data-do="play"], [data-aim]')) close();
+  });
+  game.addEventListener('pointermove', () => {
+    if (active && game.classList.contains('is-drag-shopping')) close();
+  });
   tooltip.addEventListener('pointerenter', () => clearTimeout(closing));
   tooltip.addEventListener('pointerleave', scheduleClose);
   game.addEventListener('focusin', (event) => {
     const button = helpButton(event.target);
-    if (button && !pinned) show(button);
+    if (button?.matches(':focus-visible') && !pinned) show(button);
   });
   game.addEventListener('focusout', (event) => {
     if (helpButton(event.target) === active) close();
   });
   document.addEventListener('click', (event) => {
     const button = helpButton(event.target);
-    if (button && game.contains(button)) {
+    if (button?.matches(`${helpControl}, [data-card-help]:not(button)`) && game.contains(button)) {
       if (button === pinned) close();
       else {
         pinned = button;

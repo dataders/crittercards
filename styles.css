@@ -317,10 +317,15 @@ img.unit-art { width: 34%; }
 .play-card:hover:not(:disabled), .play-card[aria-pressed='true'] { transform: translateY(-3px); box-shadow: 0 0 0 2px var(--lime), 0 .6rem 1rem #070f0b9c; }
 .play-card:disabled { opacity: .55; }
 [data-aim]:not(:disabled) { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-[data-block-drag]:not(:disabled) { touch-action: pan-x; user-select: none; -webkit-user-select: none; }
-:is([data-aim], [data-block-drag]).is-aiming { opacity: .7; cursor: grabbing; }
+[data-block-drag]:not(:disabled), [data-shop-drag] { cursor: grab; touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+:is([data-aim], [data-block-drag], [data-shop-drag]).is-aiming { opacity: .7; cursor: grabbing; }
 .is-drag-blocking [data-block-drop] { outline: 2px dashed var(--lime); border-radius: .4rem; }
-[data-block-drop].is-drop-target { outline: 3px solid var(--lime); }
+[data-block-drop].is-drop-target, .shop-buy .is-drop-target { outline: 3px solid var(--lime); }
+.is-drag-shopping .shop-item:has(.is-aiming) .shop-buy button:not(:disabled) { border-color: var(--lime); }
+.critter-description .card-cost, .deck-signature .card-cost, .shop-card-face .card-cost, .battle-deck-card .card-cost, .deck-library .card-cost {
+  display: inline-grid;
+  vertical-align: middle;
+}
 .attack-preview {
   position: fixed;
   z-index: 20;
@@ -334,10 +339,11 @@ img.unit-art { width: 34%; }
   font-weight: 700;
   pointer-events: none;
 }
+.attack-preview .card-cost { display: inline-grid; margin-right: .45rem; vertical-align: middle; }
 .attack-preview.is-below-pointer { transform: translate(-50%, 12px); }
 .card-attack { --card-accent: #a85e42; --card-ink: #713827; --card-label: #f1b49c; }
 .card-support { --card-accent: #548984; --card-ink: #235a55; --card-label: #aedbd5; }
-.card-cost { display: grid; place-items: center; width: 1.55rem; height: 1.55rem; border-radius: 50%; background: var(--card-ink, #2c4930); color: var(--paper); font-weight: 700; }
+.card-cost { display: grid; place-items: center; width: 1.55rem; height: 1.55rem; border-radius: 50%; background: #174876; color: #fff; border: 1px solid #83c6fb; font-weight: 700; }
 .card-type { color: var(--card-label, var(--lime)); font-size: .8rem; }
 .card-title { grid-column: 1/-1; font: 700 1.14rem/1.05 var(--display); }
 .card-effect { grid-column: 1/-1; font-size: .82rem; line-height: 1.35; }

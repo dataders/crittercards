@@ -434,6 +434,7 @@ function combatModel() {
     const rule = CARDS[id];
     return { id, index, name: rule.name, cost: String(rule.cost),
       text: getCardDescription(next, seat(), id, { compact: true }),
+      detail: getCardDescription(next, seat(), id), targeted: rule.target === 'enemy',
       enabled: enabled && canAffordCard(rule, player.energy), selected: selection === index };
   };
   return {
@@ -501,7 +502,7 @@ function chooseCard(index) {
 
 window.crittercardsGodot = {
   attachView(callback) { delivery = callback; delivery(JSON.stringify(combatModel())); },
-  input(kind, index, target) {
+  input(kind, index, target, cardId) {
     if (state()?.phase !== 'combat') return;
     if (kind === 'draw' || kind === 'discard') {
       inspectedPile = kind;
@@ -511,7 +512,7 @@ window.crittercardsGodot = {
     }
     if (pending) return;
     if (kind === 'card') return chooseCard(index);
-    if (kind === 'drag') return play(index, target);
+    if (kind === 'drag' && state().players[seat()].hand[index] === cardId) return play(index, target);
     if (kind === 'target' && selection === 'companion') {
       selection = null;
       return act({ type: 'companionStrike', target: index });
