@@ -2,7 +2,7 @@ import {
   COUSINS, CRITTERS, CRITTER_UNLOCKS, CARDS, matchup, FRAIL_BLOCK_LOSS, POTIONS, POTION_LIMIT, potionPrice, BUILD_PATHS, isEliteRoute, CAMP_HEAL_PERCENT,
   MUTATIONS, MUTATION_SLOTS, mutationForSlot, recruitKey, MYSTERY_CARDS,
   COMPANION_ABILITIES, LEVEL_PERKS, levelPerkChoices, HARD_PERKS, hardPerkOptions, trailPosition, DAILY_LEVELS,
-  FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, hasMysteryRoute, campaignActEncounters, SKIP_FIGHT_ROUTE,
+  FLOODGATE_RECOIL_PERCENT, TRAIL, MERCHANTS, CAMPS, getEncounter, hasMysteryRoute, campaignActEncounters, routesForCampaignLevel, SKIP_FIGHT_ROUTE,
   CAMPAIGN_DRAFT_CARDS, rivalHealth, briarHealer, BASE_CARDS, BASIC_CARDS, ENERGY_CARDS, STARTER_DECK, STARTING_DECK_SIZE, MIN_STARTING_ONE_COST, MAX_STARTING_COPIES,
   MIN_RUN_DECK_SIZE, CARD_UNLOCKS, MARK_DAMAGE, describeCard, deckLibrary, startingLibraryFor,
 } from './data.mjs';
@@ -228,6 +228,7 @@ function beginEncounter(state, startingRound = 1) {
   state.round = startingRound;
   state.rewardOptions = state.players.map(() => []);
   state.rewardPicks = state.players.map(() => null);
+  delete state.regularLevelUp;
   state.hardReward = false;
   state.potionFinds = [];
   state.bondWardUsed = false;
@@ -268,6 +269,7 @@ export function jumpDevBattle(previous, level, round, { scene = 'combat', enemy 
   state.path = Array.from({ length: encounter }, (_, index) =>
     state.path[index] ?? (campaignActEncounters(trailPosition(index).actIndex, state.shortCampaign).includes(index) ? 'steady' : null));
   delete state.mysteryReward;
+  delete state.regularLevelUp;
   delete state.practiceEnemy;
   delete state.duel;
   delete state.practiceBot;
@@ -492,17 +494,26 @@ function heal(target, amount) {
   if (target.hp > 0) target.hp = Math.min(target.maxHp, target.hp + amount);
 }
 
+const REGULAR_WINS_PER_LEVEL = 3;
+
+function priorRegularWins(state) {
+  return state.path.slice(0, state.encounter).filter((id, level) =>
+    TRAIL[level].some((route) => route.id === id && route.difficulty === 'Standard')).length;
+}
+
 function finishEncounter(state) {
   const encounter = getEncounter(state);
   state.eliteReward = isEliteRoute(encounter);
+  if (state.shortCampaign && encounter.difficulty === 'Standard' &&
+      (priorRegularWins(state) + 1) % REGULAR_WINS_PER_LEVEL === 0) state.regularLevelUp = true;
   const recovery = state.eliteReward ? 3 : 2;
   for (const player of state.players) {
     heal(player, recovery * player.perks.filter((perk) => perk === 'renewal').length);
   }
   state.phase = 'reward';
   state.hardReward = encounter.hardReward === true;
-  const available = TRAIL.slice(0, state.encounter + 1).flatMap((routes, level) =>
-    routes.find(({ id }) => id === state.path[level])?.enemies.flatMap((enemy) => CARD_UNLOCKS[enemy.animal] ?? []) ?? []);
+  const available = state.path.flatMap((id, level) =>
+    routesForCampaignLevel(level, state.distinctRivalLevels?.includes(level)).find((route) => route.id === id)?.enemies.flatMap((enemy) => CARD_UNLOCKS[enemy.animal] ?? []) ?? []);
   const pool = [...new Set([...available, ...BASIC_CARDS, 'spark', 'ward', 'thorns', 'moonmend', 'avalanche', 'sanctuary'])];
   const { trialReward } = encounter;
   const { actIndex, level, bossLevel } = trailPosition(state.encounter);
@@ -558,7 +569,7 @@ function finishEncounter(state) {
       offers.push(trialReward);
     }
   }
-  log(state, state.eliteReward ? 'Elite defeated. Choose a level perk and take or skip a card.' : 'The pack prevails. Take or skip a card.');
+  log(state, state.eliteReward ? 'Elite defeated. Choose a level perk and take or skip a card.' : state.regularLevelUp ? 'Three regular wins. Choose a level perk and take or skip a card.' : 'The pack prevails. Take or skip a card.');
 }
 
 function recordEffect(state, kind, move, actor, targets, support = []) {
@@ -945,14 +956,19 @@ export function previewRoundDamage(state) {
 
 // Reward screens saved before Elite progression keep their already-earned level-up.
 export function grantsLevelUp(state) {
-  return state.eliteReward !== false;
+  return state.regularLevelUp === true || state.eliteReward !== false;
 }
 
 export const LEVEL_UP_XP = 100;
 
 export function levelXp(state, seat) {
   if (state.phase === 'reward' && grantsLevelUp(state) && !state.rewardPicks[seat]) return LEVEL_UP_XP;
-  if (state.phase !== 'combat' || !isEliteRoute(getEncounter(state))) return 0;
+  if (state.phase !== 'combat' || !isEliteRoute(getEncounter(state))) {
+    if (!state.shortCampaign) return 0;
+    let wins = priorRegularWins(state);
+    if (state.phase === 'reward' && getEncounter(state)?.difficulty === 'Standard') wins += 1;
+    return Math.floor(LEVEL_UP_XP * (wins % REGULAR_WINS_PER_LEVEL) / REGULAR_WINS_PER_LEVEL);
+  }
   const defeated = state.enemies.filter(({ hp }) => hp === 0).length;
   return Math.floor(LEVEL_UP_XP * defeated / state.enemies.length);
 }
@@ -1023,6 +1039,7 @@ function draftCard(state, { player: playerIndex, cardId = null, perkId = 'fang',
   if (hardPerkId !== null) log(state, `${critterName(player)} gains ${HARD_PERKS[hardPerkId].name} for the rest of the run.`);
 
   if (state.rewardPicks.every(Boolean)) {
+    delete state.regularLevelUp;
     if (state.mysteryReward) {
       delete state.mysteryReward;
       if (trailPosition(state.encounter).bossLevel) {
@@ -1082,6 +1099,7 @@ function revealMystery(state) {
   state.round = 1;
   state.activePlayer = 0;
   state.eliteReward = false;
+  delete state.regularLevelUp;
   state.hardReward = false;
   state.potionFinds = [];
   state.rewardPicks = state.players.map(() => null);
@@ -1162,6 +1180,11 @@ function chooseRoute(state, { player, routeId }) {
   }
   if (routeId === 'mystery-ambush' || !TRAIL[state.encounter].some((route) => route.id === routeId)) throw new Error('Choose an available route.');
   state.path[state.encounter] = routeId;
+  if (state.shortCampaign && routeId === 'perilous' &&
+      routesForCampaignLevel(state.encounter, true) !== TRAIL[state.encounter]) {
+    const levels = state.distinctRivalLevels ??= [];
+    if (!levels.includes(state.encounter)) levels.push(state.encounter);
+  }
   beginEncounter(state);
 }
 

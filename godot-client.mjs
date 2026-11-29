@@ -5,7 +5,7 @@ import {
 import {
   ACTS, CAMPS, CARDS, COUSINS, CRITTERS, CRITTER_UNLOCKS, HARD_PERKS, MERCHANTS, MUTATIONS, POTIONS, TRAIL,
   getEncounter, hardPerkOptions, levelPerkChoices, parseRecruitKey, potionPrice, POTION_LIMIT, LEVELS_PER_ACT,
-  meetsRecruitmentRequirement, mutationAnimals as mutationRoster, recruitKey, trailPosition, SKIP_FIGHT_ROUTE, campaignPosition, campaignBattleTitle, hasMysteryRoute,
+  meetsRecruitmentRequirement, mutationAnimals as mutationRoster, recruitKey, trailPosition, SKIP_FIGHT_ROUTE, campaignPosition, campaignBattleTitle, hasMysteryRoute, routesForCampaignLevel,
 } from './data.mjs';
 import { readStorage, writeStorage } from './storage.mjs';
 import { createRoom, findPublicMatch, isTerminalRoomError, joinRoom, recoverRoom, resumeRoom } from './transport.mjs';
@@ -333,7 +333,7 @@ function render() {
       }
     } else if (phase === 'route') {
       const { actIndex, level, bossLevel } = campaignPosition(next.encounter, next.shortCampaign);
-      const routes = TRAIL[next.encounter].filter(({ id }) => id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(next.encounter)));
+      const routes = routesForCampaignLevel(next.encounter, next.shortCampaign).filter(({ id }) => id !== 'mystery-ambush' && (id !== 'mystery' || hasMysteryRoute(next.encounter)));
       controls.innerHTML = `<h1>${escape(ACTS[actIndex].name)} · Level ${level}</h1>
         <p>${bossLevel ? 'A Mystery reward comes before the required boss fight.' : 'A Mystery reward skips this fight.'}</p>
         <div class="choices">${routes.map((route) => button(route.id === 'mystery' ? '? Mystery · 50% reward' :
@@ -397,7 +397,7 @@ function renderStop(next) {
 function renderReward(next) {
   const player = next.players[seat()];
   const event = next.mysteryReward;
-  const heading = event ? 'Mystery reward' : grantsLevelUp(next) ? 'Elite reward' : 'Card reward';
+  const heading = event ? 'Mystery reward' : grantsLevelUp(next) ? 'Level up' : 'Card reward';
   if (next.rewardPicks[seat()]) {
     controls.innerHTML = '<h1>' + heading + '</h1><p>Waiting for your partner.</p>';
     return;

@@ -184,6 +184,10 @@ export function validateSavedRun(saved) {
       (state.visitedCamps !== undefined && !isList(state.visitedCamps, (level) => CAMPS.includes(level)))) {
     return false;
   }
+  if (state.regularLevelUp !== undefined && (state.regularLevelUp !== true || !state.shortCampaign ||
+      phase !== 'reward' || state.eliteReward !== false || state.mysteryReward)) return false;
+  if (state.distinctRivalLevels !== undefined && (!state.shortCampaign ||
+      !isList(state.distinctRivalLevels, (level) => isCount(level) && level < TRAIL.length))) return false;
   const inEncounter = phase === 'combat' || phase === 'reward';
   const mystery = state.mysteryReward;
   if (mystery !== undefined && (phase !== 'reward' || !isRecord(mystery) ||

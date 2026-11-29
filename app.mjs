@@ -6,7 +6,7 @@ import {
   getCardDescription, canAffordCard, freeMoveAnimal, canRemoveRunCard, canTakeTurn, canSkipFight, grantsLevelUp, recruitOptions, MIN_RUN_DECK_SIZE, CARD_REMOVAL_PRICE,
   advanceDuelFlip, botAction, createDailyRun, createDuel, duelOpponent,
 } from './game.mjs';
-import { CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle } from './data.mjs';
+import { CAMPAIGN_DRAFT_CARDS, deckLibrary, describeCard, DAILY_LEVELS, POTIONS, POTION_LIMIT, potionPrice, isEliteRoute, CAMP_HEAL_PERCENT, levelPerkChoices, meetsRecruitmentRequirement, MUTATIONS, recruitKey, parseRecruitKey, SKIP_FIGHT_ROUTE, MUTATION_REWARD_ANIMAL, mutationAnimals, hasCompleteMutationCollection, hasMysteryRoute, CAMPAIGN_LEVELS, campaignActEncounters, campaignBattleTitle, routesForCampaignLevel } from './data.mjs';
 import { campaignBestLevel, dailyBestKey, dailyLevelsCleared, soloGoals, soloProgressKey, updateDailyBest, updateSoloProgress } from './solo-progress.mjs';
 import { createCombatInput, createEffectHelp } from './combat-input.mjs';
 import { captureCombatActors, freshCombatEffects, playCombatEffects } from './combat-effects.mjs';
@@ -504,8 +504,8 @@ function unlockRecruits(state) {
 function unlockCards(state) {
   if (!state) return;
   // Earlier encounters count as wins even if an online tab skipped their snapshots.
-  const defeated = TRAIL.slice(0, state.encounter).flatMap((routes, level) =>
-    routes.find(({ id }) => id === state.path[level])?.enemies.map(({ animal }) => animal) ?? []);
+  const defeated = state.path.slice(0, state.encounter).flatMap((id, level) =>
+    routesForCampaignLevel(level, state.distinctRivalLevels?.includes(level)).find((route) => route.id === id)?.enemies.map(({ animal }) => animal) ?? []);
   defeated.push(...state.enemies.filter((enemy) => enemy.hp === 0).map(({ animal }) => animal));
   for (const id of defeated.flatMap((animal) => CARD_UNLOCKS[animal] ?? [])) {
     if (knownCards.has(id)) continue;
@@ -762,10 +762,10 @@ function trailMap(state) {
     ${recruitment()}
     <section class="trail-xp" aria-label="Level progress">
       <div class="trail-xp-meters">${state.players.map((_, seat) => levelMeter(state, seat, { showName: state.players.length > 1 })).join('')}</div>
-      <p>Defeat rivals in an Elite fight to earn XP.</p>
+      <p>${state.daily ? 'Defeat rivals in an Elite fight to earn XP.' : 'Win three regular fights or beat an Elite to level up.'}</p>
     </section>
     ${ui.room?.seat === 1 ? '<p class="muted trail-wait">Player 1 chooses the next stop.</p>' : ''}
-    <ol class="trail-ladder current-route" aria-label="Current route" start="${currentIndex + 1}">${renderLevel(TRAIL[state.encounter], currentIndex)}</ol>
+    <ol class="trail-ladder current-route" aria-label="Current route" start="${currentIndex + 1}">${renderLevel(routesForCampaignLevel(state.encounter, state.shortCampaign), currentIndex)}</ol>
     <details class="campaign-map" data-view-state="campaign-map"><summary>Act map</summary><ol class="act-levels">${levels.map((level, index) => {
       const route = TRAIL[level].find(({ id }) => id === state.path[level]);
       const routeName = state.path[level] === SKIP_FIGHT_ROUTE ? 'Passed without fighting' : route?.name;
@@ -1109,7 +1109,7 @@ function rewards(state) {
   const solo = state.players.length === 1;
   const unlockCount = ui.recruits.length + ui.newCards.length;
   return `
-    <section class="battle-head"><div><p class="eyebrow">${mystery ? '? Mystery' : bossLevel ? `Act ${actIndex + 1} cleared` : levelUp ? 'Elite defeated' : 'Trainer defeated'}</p><h1 id="reward-title" tabindex="-1">${mystery ? escape(mysteryName) : levelUp ? (solo ? 'Level up' : 'Level up your familiars') : 'Card reward'}</h1></div>${purse(state)}</section>
+    <section class="battle-head"><div><p class="eyebrow">${mystery ? '? Mystery' : bossLevel ? `Act ${actIndex + 1} cleared` : state.regularLevelUp ? 'Three regular wins' : levelUp ? 'Elite defeated' : 'Trainer defeated'}</p><h1 id="reward-title" tabindex="-1">${mystery ? escape(mysteryName) : levelUp ? (solo ? 'Level up' : 'Level up your familiars') : 'Card reward'}</h1></div>${purse(state)}</section>
     ${mystery?.kind === 'mutation' ? '<p class="status-line">The animal joins your collection with its skin.</p>' : ''}
     ${mystery && bossLevel ? '<p class="status-line">The boss fight starts after everyone confirms.</p>' : ''}
     ${!state.daily && !mystery && bossLevel && ACTS[actIndex + 1] ? `<p class="status-line">The pack recovers to full health before entering ${escape(ACTS[actIndex + 1].name)}.</p>` : ''}
