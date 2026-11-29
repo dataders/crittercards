@@ -28,12 +28,25 @@ for (const [description, changed, retry] of [
       return Response.json(response(14, { ...state, phase: 'route' }));
     });
     const room = await resumeRoom('ROOM', 'test-seat');
-    const draft = room.act({ type: 'draft', ...incomingPick });
+    const moves = [];
+    const draft = room.act({ type: 'draft', ...incomingPick }, (move) => moves.push(move));
     if (retry) assert.equal((await draft).state.phase, 'route');
     else await assert.rejects(draft, /room has changed/);
     assert.deepEqual(revisions, retry ? [12, 13] : [12]);
+    assert.deepEqual(moves, retry ? [{
+      before: snapshot.state, action: { type: 'draft', ...incomingPick, player: 1 }, after: room.state,
+    }] : []);
   });
 }
+
+test('an accepted simultaneous action skips capture if its predecessor was unseen', async (t) => {
+  const initial = { code: 'ROOM', seat: 0, revision: 3, instanceId: 'instance', state: { phase: 'combat' } };
+  t.mock.method(globalThis, 'fetch', async (_url, options) =>
+    Response.json(options.method === 'GET' ? initial : { ...initial, revision: 5 }));
+  const room = await resumeRoom('ROOM', 'test-seat');
+  await room.act({ type: 'endTurn' }, () => assert.fail('Missing the other seat’s move'));
+  assert.equal(room.revision, 5);
+});
 
 for (const [description, changed, retry] of [
   ['the other player has rested', { campChoices: ['heal', null] }, true],
@@ -73,7 +86,7 @@ test('a watching seat adopts the restored revision and ignores a delayed action 
     return Response.json(reads++ === 0 ? original : restored);
   });
   const room = await resumeRoom('ROOM', 'test-seat');
-  const action = room.act({ type: 'draft', ...incomingPick });
+  const action = room.act({ type: 'draft', ...incomingPick }, () => assert.fail('Stale action was captured'));
   t.after(() => pending.resolve(Response.json(oldReply)));
   const updated = new Promise((resolve, reject) => t.after(room.watch(resolve, reject)));
   assert.deepEqual(await updated, restored);

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Moment replay · Crittercards Dev Box</title>
+  <link rel="stylesheet" href="/moment-replay.css">
+  <script type="module" src="/moment-replay.mjs"></script>
+</head>
+<body>
+  <header><a href="/">Crittercards</a><span>Dev Box</span></header>
+  <main>
+    <h1>Moment replay</h1>
+    <p>Open a file downloaded with “Flag this moment”. Replay runs locally in this tab.</p>
+    <label for="report">Moment file</label>
+    <input id="report" type="file" accept=".json,application/json">
+    <p role="status" id="status"></p>
+    <section hidden id="review" aria-label="Moment details">
+      <p id="context"></p>
+      <blockquote id="note" hidden></blockquote>
+      <p id="action"></p>
+      <div id="steps" hidden>
+        <button type="button" id="before">Before move</button>
+        <button type="button" id="step">Replay move</button>
+        <button type="button" id="recorded">Recorded result</button>
+      </div>
+      <h2 id="position"></h2>
+      <p id="scene-status" role="status"></p>
+      <div id="screen" hidden>
+        <iframe id="classic" title="Read-only game scene" sandbox="" hidden></iframe>
+        <iframe id="native" title="Read-only Godot game scene" hidden></iframe>
+      </div>
+      <div id="summary"></div>
+      <details>
+        <summary>Engine action and state</summary>
+        <h3>Received action</h3><pre id="command"></pre>
+        <h3>Game state</h3><pre id="state"></pre>
+      </details>
+    </section>
+  </main>
+</body>
+</html>
